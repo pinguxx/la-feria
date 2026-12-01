@@ -16,12 +16,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Cache dependencies layer
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release
-RUN rm -rf src target/release/deps/la_feria* target/release/la-feria*
+RUN cargo build --release --bin la-feria
+RUN rm -rf src target/release/deps/la_feria* target/release/la-feria* target/release/.fingerprint/la-feria*
 
 # Build application with production release profile
 COPY src ./src
-RUN cargo build --release
+RUN touch src/main.rs && cargo build --release --bin la-feria
 
 # 2. Hardened Runtime Stage
 FROM debian:bookworm-slim
