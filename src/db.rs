@@ -16,8 +16,8 @@ pub struct Passport {
     pub total_earned_coins: i64,
     pub total_earned_tickets: i64,
     pub games_played: i64,
-    pub created_at: u64,
-    pub last_active: u64,
+    pub created_at: i64,
+    pub last_active: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,18 +46,22 @@ pub struct Database {
     conn: Arc<Mutex<Connection>>,
 }
 
-fn current_timestamp() -> u64 {
+fn current_timestamp() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs()
+        .as_secs() as i64
 }
 
 fn hash_pin(pin: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"feria_salt_v1_");
     hasher.update(pin.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 impl Database {
