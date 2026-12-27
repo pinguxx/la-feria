@@ -95,6 +95,7 @@ impl Database {
             r#"
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
 
             CREATE TABLE IF NOT EXISTS passports (
                 id TEXT PRIMARY KEY,
@@ -380,12 +381,14 @@ impl Database {
             );
         }
 
+        let safe_coins = coins.max(0);
+        let safe_tickets = tickets.max(0);
         conn.execute(
             r#"
             INSERT INTO rewards_history (id, passport_id, game_id, coins_earned, tickets_earned, score, note, created_at)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             "#,
-            params![reward_id, passport_id, game_id, coins, tickets, score, note, now],
+            params![reward_id, passport_id, game_id, safe_coins, safe_tickets, score, note, now],
         )?;
 
         drop(conn);

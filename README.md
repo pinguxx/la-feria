@@ -109,7 +109,7 @@ Abre tu navegador en `http://localhost:3000`.
    - 10 traditional Mexican carnival avatars (`🤼`, `🎭`, `🤠`, `🌺`, `💀`, `🐯`, `🦅`, `🌮`, `👑`, `🎪`).
    - Optional **4-digit cloud PIN protection** to safeguard and restore balances on any device.
 
-2. **🪙 Carnival Prize Showcase:**
+2. **🪙 Carnival Prize Display:**
    - Win tickets and coins in game booths and redeem authentic carnival souvenirs: *Plaster Piggy Bank*, *Classic Plastic Lucha Libre Wrestler*, *Pink Cotton Candy*, *Water Bird Whistle*, and *Handmade Wooden Top*.
 
 3. **🏆 Hall of Fame (Live Global Leaderboard):**

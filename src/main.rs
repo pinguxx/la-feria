@@ -92,7 +92,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "🔮".into(),
             category: "Destreza & Puntería".into(),
             tech: vec!["Multijugador".into(), "Física 3D".into()],
-            repo_url: "https://canicas.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/canicas".into(),
             play_url: "https://canicas.onrender.com".into(),
             description: "Tablero tradicional de feria con 56 clavos de latón, hoyitos de puntaje y modos de patio (El Círculo y La Hoyita).".into(),
         },
@@ -114,7 +114,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "✏️".into(),
             category: "Palabras & Mente".into(),
             tech: vec!["Multijugador".into(), "Bots".into()],
-            repo_url: "https://basta-azbj.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/basta".into(),
             play_url: "https://basta-azbj.onrender.com".into(),
             description: "Clásico juego de agilidad mental con cuaderno escolar, bots divertidos y votación de palabras.".into(),
         },
@@ -136,7 +136,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "🎴".into(),
             category: "¡Lotería Tradicional!".into(),
             tech: vec!["54 Cartas".into(), "Cantador".into()],
-            repo_url: "https://loteria-zhet.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/loteria".into(),
             play_url: "https://loteria-zhet.onrender.com".into(),
             description: "¡Corre y se va! Las 54 cartas oficiales, frijolitos para marcar, cantador automático y multijugador sincronizado.".into(),
         },
@@ -147,7 +147,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "🌀".into(),
             category: "Toma Todo & Azar".into(),
             tech: vec!["Física 3D".into(), "Apuestas".into()],
-            repo_url: "https://pirinola.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/pirinola".into(),
             play_url: "https://pirinola.onrender.com".into(),
             description: "Giro físico en 3D de pirinola de 6 caras con pozo central de monedas y apuestas comunitarias en vivo.".into(),
         },
@@ -158,7 +158,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "🐍".into(),
             category: "Tablero Familiar".into(),
             tech: vec!["100 Casillas".into(), "Dados 3D".into()],
-            repo_url: "https://shoots-ladders.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/shoots_ladders".into(),
             play_url: "https://shoots-ladders.onrender.com".into(),
             description: "Ascensos por escaleras de madera y resbalones en víboras sobre el legendario tablero ilustrado de 100 casillas.".into(),
         },
@@ -169,7 +169,7 @@ fn get_catalog_games() -> Vec<GameInfo> {
             icon: "🪿".into(),
             category: "Clásico de Mesa".into(),
             tech: vec!["63 Casillas".into(), "Dados Dobles".into()],
-            repo_url: "https://oca-ox87.onrender.com".into(),
+            repo_url: "https://github.com/pinguxx/oca".into(),
             play_url: "https://oca-ox87.onrender.com".into(),
             description: "Espiral clásica de 63 casillas con el puente, la posada, el pozo, el laberinto, la cárcel y la calavera.".into(),
         },
@@ -592,11 +592,14 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
                     if val.get("type").and_then(|t| t.as_str()) == Some("shout") {
                         if let Some(shout_text) = val.get("text").and_then(|t| t.as_str()) {
-                            let broadcast_msg = serde_json::json!({
-                                "type": "fair_shout",
-                                "text": shout_text,
-                            });
-                            let _ = tx_clone.send(broadcast_msg.to_string());
+                            let clean: String = shout_text.trim().chars().take(200).collect();
+                            if !clean.is_empty() {
+                                let broadcast_msg = serde_json::json!({
+                                    "type": "fair_shout",
+                                    "text": clean,
+                                });
+                                let _ = tx_clone.send(broadcast_msg.to_string());
+                            }
                         }
                     }
                 }
