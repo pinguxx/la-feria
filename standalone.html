@@ -7,15 +7,11 @@
   <meta name="description" content="🎪 La Feria • Colección de juegos tradicionales mexicanos multijugador en línea: Canicas 3D, Basta Online, Lotería Mexicana, Pirinola, Serpientes y Escaleras y El Juego de la Oca." />
   <title>🎪 La Feria • Juegos Tradicionales Mexicanos Online</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Fredoka:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%8E%AA%3C/text%3E%3C/svg%3E" />
   <style>
 /* ========================================================================== */
 /* 🎪 LA FERIA • JUEGOS TRADICIONALES MEXICANOS • DESIGN SYSTEM               */
 /* ========================================================================== */
-
-@import url('https://fonts.googleapis.com/css2?family=Bungee&family=Fredoka:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap');
 
 :root,
 html[data-theme="noche"] {
@@ -39,9 +35,9 @@ html[data-theme="noche"] {
   --shadow-bulb: 0 0 16px rgba(251, 191, 36, 0.65);
   --shadow-card: 0 12px 36px rgba(0, 0, 0, 0.45);
   --shadow-card-hover: 0 20px 48px rgba(251, 191, 36, 0.25);
-  --font-display: 'Bungee', cursive, sans-serif;
-  --font-accent: 'Fredoka', sans-serif;
-  --font-body: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-display: 'Impact', 'Arial Black', system-ui, sans-serif;
+  --font-accent: 'Trebuchet MS', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 html[data-theme="dia"] {
@@ -53,7 +49,7 @@ html[data-theme="dia"] {
   --border-card: rgba(234, 88, 12, 0.25);
   --border-bright: #ea580c;
   --text-main: #1e293b;
-  --text-muted: #64748b;
+  --text-muted: #526071;
   --text-inverse: #f8fafc;
   --accent-gold: #d97706;
   --accent-rose: #e11d48;
@@ -1570,13 +1566,15 @@ footer {
   }
 
   .leaderboard-header-row {
-    grid-template-columns: 45px 1.4fr 1fr 1fr;
+    grid-template-columns: 52px minmax(0, 1.5fr) 0.9fr 0.9fr;
+    gap: 8px;
     padding: 10px 12px;
     font-size: 11px;
   }
 
   .leaderboard-row {
-    grid-template-columns: 45px 1.4fr 1fr 1fr;
+    grid-template-columns: 52px minmax(0, 1.5fr) 0.9fr 0.9fr;
+    gap: 8px;
     padding: 10px 12px;
     font-size: 12px;
   }
@@ -1606,7 +1604,7 @@ footer {
   }
 
   .modal-container {
-    max-height: 85vh;
+    max-height: 85dvh;
     border-radius: 20px 20px 10px 10px;
   }
 
@@ -1614,11 +1612,16 @@ footer {
     padding: 20px 16px 28px;
   }
 
+  .modal-content h2,
+  .modal-content h3 {
+    padding-right: 44px;
+  }
+
   .modal-close-btn {
     top: 14px;
     right: 14px;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
   }
 
   /* Footer */
@@ -1690,6 +1693,35 @@ footer {
   }
 }
 
+/* Accessibility, Motion & Mobile Polish */
+:focus-visible {
+  outline: 2px solid var(--border-bright);
+  outline-offset: 2px;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .search-input,
+  input[type="text"],
+  input[type="password"] {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 </style>
 </head>
@@ -3193,7 +3225,7 @@ function renderLeaderboardRows(entries) {
       <div class="leaderboard-row ${isCurrent ? 'leaderboard-current-user' : ''}">
         <span class="podium-rank ${rankClass}">${rankBadge}</span>
         <span class="player-info-cell">
-          <span class="player-avatar">${entry.avatar || '🤼'}</span>
+          <span class="player-avatar">${escapeHtml(entry.avatar || '🤼')}</span>
           <span>${escapeHtml(entry.nickname)}</span>
           ${isCurrent ? '<span style="font-size: 10px; background: var(--accent-gold); color: #1e1b4b; padding: 2px 6px; border-radius: 999px; font-weight: 900; margin-left: 6px;">TÚ</span>' : ''}
         </span>
@@ -3357,12 +3389,12 @@ function initWebSocket() {
         const data = JSON.parse(event.data);
         if (data.type === 'fair_shout' && data.text) {
           const phraseEl = document.getElementById('miniBoothPhrase');
-          if (phraseEl) phraseEl.innerHTML = `📣 ${data.text}`;
+          if (phraseEl) phraseEl.textContent = `📣 ${data.text}`;
         }
       } catch (e) {
         if (event.data && typeof event.data === 'string') {
           const phraseEl = document.getElementById('miniBoothPhrase');
-          if (phraseEl) phraseEl.innerHTML = `📣 ${event.data}`;
+          if (phraseEl) phraseEl.textContent = `📣 ${event.data}`;
         }
       }
     };

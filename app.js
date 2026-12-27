@@ -1284,7 +1284,7 @@ function renderLeaderboardRows(entries) {
       <div class="leaderboard-row ${isCurrent ? 'leaderboard-current-user' : ''}">
         <span class="podium-rank ${rankClass}">${rankBadge}</span>
         <span class="player-info-cell">
-          <span class="player-avatar">${entry.avatar || '🤼'}</span>
+          <span class="player-avatar">${escapeHtml(entry.avatar || '🤼')}</span>
           <span>${escapeHtml(entry.nickname)}</span>
           ${isCurrent ? '<span style="font-size: 10px; background: var(--accent-gold); color: #1e1b4b; padding: 2px 6px; border-radius: 999px; font-weight: 900; margin-left: 6px;">TÚ</span>' : ''}
         </span>
@@ -1448,12 +1448,12 @@ function initWebSocket() {
         const data = JSON.parse(event.data);
         if (data.type === 'fair_shout' && data.text) {
           const phraseEl = document.getElementById('miniBoothPhrase');
-          if (phraseEl) phraseEl.innerHTML = `📣 ${data.text}`;
+          if (phraseEl) phraseEl.textContent = `📣 ${data.text}`;
         }
       } catch (e) {
         if (event.data && typeof event.data === 'string') {
           const phraseEl = document.getElementById('miniBoothPhrase');
-          if (phraseEl) phraseEl.innerHTML = `📣 ${event.data}`;
+          if (phraseEl) phraseEl.textContent = `📣 ${event.data}`;
         }
       }
     };
