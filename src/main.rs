@@ -4,7 +4,9 @@ use axum::{
         DefaultBodyLimit, Path, State,
     },
     http::{
-        header::{CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS},
+        header::{
+            CACHE_CONTROL, CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+        },
         HeaderValue, Method, StatusCode,
     },
     response::{IntoResponse, Response},
@@ -346,6 +348,10 @@ pub fn app_router(state: AppState) -> Router {
         .layer(SetResponseHeaderLayer::overriding(
             REFERRER_POLICY,
             HeaderValue::from_static("strict-origin-when-cross-origin"),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
         ))
         .with_state(state)
 }
