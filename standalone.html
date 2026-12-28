@@ -3591,6 +3591,10 @@ function getGameLaunchUrl(baseUrl, options) {
   const opts = options || {};
   try {
     const url = new URL(baseUrl, window.location.href);
+    // Strip any stale identity params from pasted room URLs so each player enters as themselves
+    ['pass', 'token', 'name', 'nick', 'nickname', 'playerId', 'session'].forEach(k => {
+      url.searchParams.delete(k);
+    });
     if (state.passport) {
       url.searchParams.set('player', state.passport.nickname || 'Marchante');
       url.searchParams.set('avatar', state.passport.avatar || '🤼');
@@ -3742,14 +3746,63 @@ function updateMiniBoothButton() {
   }
 }
 
+const PASSPORT_SESSION_KEY = 'la_feria_tab_passport_v1';
+let useSessionPassportOnly = false;
+
+async function createTabGuestPassport(nickname, avatar) {
+  useSessionPassportOnly = true;
+  const cleanNick = (nickname || '').trim() || `Marchante_${Math.floor(1000 + Math.random() * 9000)}`;
+  const cleanAvatar = avatar || AVATAR_OPTIONS[Math.floor(Math.random() * AVATAR_OPTIONS.length)];
+
+  let newPassport = null;
+  try {
+    const res = await fetch('/api/passport/quick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nickname: cleanNick, avatar: cleanAvatar })
+    });
+    if (res.ok) {
+      newPassport = await res.json();
+    }
+  } catch (_) {}
+
+  if (!newPassport) {
+    newPassport = {
+      id: 'guest_' + Math.random().toString(36).substring(2, 10),
+      nickname: cleanNick,
+      avatar: cleanAvatar,
+      coins: 50,
+      tickets: 5,
+      created_at: new Date().toISOString(),
+      has_pin: false
+    };
+  }
+
+  state.passport = newPassport;
+  state.tickets = newPassport.tickets ?? 5;
+  savePassportLocally(newPassport);
+  updatePassportDisplay();
+  return newPassport;
+}
+
 // Passport Management
 async function initPassport() {
   let localPassport = null;
+  let tabPassport = null;
+  try {
+    const tabRaw = sessionStorage.getItem(PASSPORT_SESSION_KEY);
+    if (tabRaw) tabPassport = JSON.parse(tabRaw);
+  } catch (_) {}
   try {
     const raw = localStorage.getItem(PASSPORT_STORAGE_KEY);
     if (raw) localPassport = JSON.parse(raw);
   } catch (e) {
     console.warn('LocalStorage unavailable', e);
+  }
+
+  if (tabPassport && tabPassport.id && (!localPassport || tabPassport.id !== localPassport.id)) {
+    useSessionPassportOnly = true;
+    localPassport = tabPassport;
   }
 
   if (localPassport && localPassport.id) {
@@ -3819,8 +3872,13 @@ async function initPassport() {
 
 function savePassportLocally(p) {
   try {
-    localStorage.setItem(PASSPORT_STORAGE_KEY, JSON.stringify(p));
+    sessionStorage.setItem(PASSPORT_SESSION_KEY, JSON.stringify(p));
   } catch (e) {}
+  if (!useSessionPassportOnly) {
+    try {
+      localStorage.setItem(PASSPORT_STORAGE_KEY, JSON.stringify(p));
+    } catch (e) {}
+  }
 }
 
 function updatePassportDisplay() {
@@ -4195,10 +4253,9 @@ function renderLeaderboardRows(entries) {
 }
 
 // UI Handlers & Renderers
-function initApp() {
+async function initApp() {
   loadRecentGames();
   updateLanguageElements();
-  initPassport();
   renderDiscoveryStrip();
   renderSeasonalAndChallenges();
   renderBooths();
@@ -4211,6 +4268,7 @@ function initApp() {
   setupEventListeners();
   randomizePhrase();
   initWebSocket();
+  await initPassport();
   checkMesaDeepLink();
 }
 
@@ -5290,14 +5348,41 @@ function generateMiniQrSvg(text) {
 // ==========================================================================
 // Mesa Familiar (Private Family Room & Cross-Game Handoff)
 // ==========================================================================
-function checkMesaDeepLink() {
+let pendingJoinMesa = null;
+let joinAsAnotherPlayerFlag = false;
+
+async function checkMesaDeepLink() {
   const params = new URLSearchParams(window.location.search);
   const code = (params.get('mesa') || '').trim().toUpperCase();
-  if (code) {
-    setTimeout(() => {
-      joinMesaByCode(code, true);
-    }, 350);
-  }
+  if (!code) return;
+
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(code)}`);
+    if (!res.ok) return;
+    const mesa = await res.json();
+    const isAlreadyMember = state.passport && Array.isArray(mesa.members) &&
+      mesa.members.some(m => m.passport_id === state.passport.id);
+
+    if (isAlreadyMember) {
+      state.currentMesa = mesa;
+      pendingJoinMesa = null;
+      joinAsAnotherPlayerFlag = false;
+      saveMesaLocally(mesa);
+    } else {
+      pendingJoinMesa = mesa;
+      state.currentMesa = null;
+      joinAsAnotherPlayerFlag = false;
+    }
+    openMesaModal();
+  } catch (_) {}
+}
+
+function switchToNewTabPlayerForMesa() {
+  if (!state.currentMesa) return;
+  pendingJoinMesa = state.currentMesa;
+  state.currentMesa = null;
+  joinAsAnotherPlayerFlag = true;
+  renderMesaModal();
 }
 
 function openMesaModal() {
@@ -5374,11 +5459,33 @@ async function createFamilyMesa() {
 async function joinMesaByCode(explicitCode, openAfter) {
   const codeInput = document.getElementById('mesaJoinCodeInput');
   const nickInput = document.getElementById('mesaGuestNickInput');
-  const code = (explicitCode || (codeInput ? codeInput.value : '')).trim().toUpperCase();
+  const code = (explicitCode || (codeInput ? codeInput.value : '') || (pendingJoinMesa ? pendingJoinMesa.code : '')).trim().toUpperCase();
   if (!code) return;
 
   const newNick = nickInput ? nickInput.value.trim() : '';
-  if (newNick && state.passport) {
+
+  // Look up current mesa members first so we never overwrite an existing member
+  let targetMesa = (pendingJoinMesa && pendingJoinMesa.code === code) ? pendingJoinMesa : null;
+  if (!targetMesa) {
+    try {
+      const mRes = await fetch(`/api/mesa/${encodeURIComponent(code)}`);
+      if (mRes.ok) targetMesa = await mRes.json();
+    } catch (_) {}
+  }
+
+  const alreadyMember = Boolean(
+    targetMesa && state.passport && Array.isArray(targetMesa.members) &&
+    targetMesa.members.some(m => m.passport_id === state.passport.id)
+  );
+  const wantsDifferentIdentity = joinAsAnotherPlayerFlag ||
+    (alreadyMember && newNick && state.passport && newNick !== state.passport.nickname);
+
+  if (wantsDifferentIdentity) {
+    await createTabGuestPassport(
+      newNick || `Invitado_${Math.floor(1000 + Math.random() * 9000)}`,
+      AVATAR_OPTIONS[Math.floor(Math.random() * AVATAR_OPTIONS.length)]
+    );
+  } else if (newNick && state.passport && !alreadyMember) {
     state.passport.nickname = newNick;
     savePassportLocally(state.passport);
     updatePassportDisplay();
@@ -5389,9 +5496,14 @@ async function joinMesaByCode(explicitCode, openAfter) {
         body: JSON.stringify({ id: state.passport.id, nickname: newNick, avatar: state.passport.avatar })
       });
     } catch (_) {}
+  } else if (!state.passport) {
+    await createTabGuestPassport(
+      newNick || `Invitado_${Math.floor(1000 + Math.random() * 9000)}`,
+      AVATAR_OPTIONS[Math.floor(Math.random() * AVATAR_OPTIONS.length)]
+    );
   }
 
-  const p = state.passport || { id: 'guest_' + Math.random().toString(36).slice(2, 10), nickname: 'Invitado', avatar: '🤼' };
+  const p = state.passport;
   try {
     const res = await fetch(`/api/mesa/${encodeURIComponent(code)}/join`, {
       method: 'POST',
@@ -5400,6 +5512,8 @@ async function joinMesaByCode(explicitCode, openAfter) {
     });
     if (res.ok) {
       state.currentMesa = await res.json();
+      pendingJoinMesa = null;
+      joinAsAnotherPlayerFlag = false;
       saveMesaLocally(state.currentMesa);
       if (openAfter) openMesaModal();
       else renderMesaModal();
@@ -5524,6 +5638,35 @@ function renderMesaModal() {
   const isEs = state.lang === 'es';
   const saved = getSavedMesas();
 
+  if (!state.currentMesa && pendingJoinMesa) {
+    const pm = pendingJoinMesa;
+    const defaultVal = joinAsAnotherPlayerFlag ? '' : ((state.passport && state.passport.nickname) || '');
+    content.innerHTML = `
+      <h2 style="font-family:var(--font-display); font-size:24px; color:var(--accent-gold); margin-bottom:4px;">
+        ${isEs ? `Unirse a ${escapeHtml(pm.name)}` : `Join ${escapeHtml(pm.name)}`}
+      </h2>
+      <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px;">
+        ${isEs
+          ? `Código ${escapeHtml(pm.code)} · ${pm.members.length} en la mesa`
+          : `Code ${escapeHtml(pm.code)} · ${pm.members.length} at the table`}
+      </p>
+
+      <div style="background:var(--bg-elevated); border:1px solid var(--border-card); border-radius:14px; padding:14px; margin-bottom:14px;">
+        <label for="mesaGuestNickInput" style="display:block; font-size:12px; font-weight:800; margin-bottom:6px;">
+          ${isEs ? '¿Cómo te llamas? (sin registro):' : 'What is your name? (no sign-up):'}
+        </label>
+        <input id="mesaGuestNickInput" type="text" class="passport-form-input" style="margin-bottom:10px;" maxlength="24" value="${escapeHtml(defaultVal)}" placeholder="${isEs ? 'Ej. Tía Rosa' : 'e.g. Aunt Rosa'}" />
+        <button type="button" class="btn-primary-play" onclick="joinMesaByCode('${escapeHtml(pm.code)}', false)">
+          ${isEs ? '🎉 ¡Entrar a la Mesa!' : '🎉 Join Family Table!'}
+        </button>
+        <button type="button" class="btn-secondary" style="width:100%; margin-top:8px; justify-content:center;" onclick="pendingJoinMesa=null; joinAsAnotherPlayerFlag=false; renderMesaModal();">
+          ${isEs ? 'Cancelar' : 'Cancel'}
+        </button>
+      </div>
+    `;
+    return;
+  }
+
   if (!state.currentMesa) {
     content.innerHTML = `
       <h2 style="font-family:var(--font-display); font-size:24px; color:var(--accent-gold); margin-bottom:4px;">
@@ -5600,9 +5743,14 @@ function renderMesaModal() {
           ${isHost ? ` · <span style="color:var(--accent-gold); font-weight:800;">👑 ${isEs ? 'Eres anfitrión' : 'You are host'}</span>` : ''}
         </div>
       </div>
-      <button type="button" class="btn-secondary" onclick="state.currentMesa=null; renderMesaModal();" style="padding:6px 10px; font-size:11px;">
-        ${isEs ? 'Cambiar Mesa' : 'Switch Table'}
-      </button>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="btn-secondary" onclick="switchToNewTabPlayerForMesa()" style="padding:6px 10px; font-size:11px;" title="${isEs ? 'Entrar como otra persona en esta pestaña sin reemplazar al anfitrión' : 'Join as another player in this tab without replacing the host'}">
+          👤 ${isEs ? 'Otro jugador' : 'Another player'}
+        </button>
+        <button type="button" class="btn-secondary" onclick="state.currentMesa=null; pendingJoinMesa=null; joinAsAnotherPlayerFlag=false; renderMesaModal();" style="padding:6px 10px; font-size:11px;">
+          ${isEs ? 'Cambiar Mesa' : 'Switch Table'}
+        </button>
+      </div>
     </div>
 
     <div class="mesa-code-banner">
@@ -5717,6 +5865,7 @@ window.closePassportModal = closePassportModal;
 window.openMesaModal = openMesaModal;
 window.closeMesaModal = closeMesaModal;
 window.createFamilyMesa = createFamilyMesa;
+window.switchToNewTabPlayerForMesa = switchToNewTabPlayerForMesa;
 window.joinMesaByCode = joinMesaByCode;
 window.voteMesaGame = voteMesaGame;
 window.toggleMesaFavorite = toggleMesaFavorite;
