@@ -1,7 +1,7 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        DefaultBodyLimit, State,
+        DefaultBodyLimit, Path, State,
     },
     http::{
         header::{CONTENT_TYPE, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS},
@@ -14,20 +14,32 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Instant,
 };
 use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 pub mod db;
 use db::Database;
+
+const VALID_GAME_IDS: &[&str] = &[
+    "canicas",
+    "rayuela",
+    "basta",
+    "conquian",
+    "loteria",
+    "pirinola",
+    "shoots_ladders",
+    "oca",
+];
 
 #[derive(Clone)]
 pub struct AppState {
@@ -36,6 +48,59 @@ pub struct AppState {
     pub tx: broadcast::Sender<String>,
     pub start_time: Instant,
     pub db: Database,
+    pub reward_rate_limits: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
+    pub pin_login_attempts: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
+}
+
+fn check_rate_limit(
+    map: &Arc<Mutex<HashMap<String, Vec<Instant>>>>,
+    key: &str,
+    max_events: usize,
+    window_secs: u64,
+    record: bool,
+) -> bool {
+    let mut guard = map.lock().unwrap();
+    let now = Instant::now();
+    let entry = guard.entry(key.to_string()).or_default();
+    entry.retain(|t| now.duration_since(*t).as_secs() < window_secs);
+    if entry.len() >= max_events {
+        return false;
+    }
+    if record {
+        entry.push(now);
+    }
+    true
+}
+
+fn is_allowed_origin(origin: &HeaderValue) -> bool {
+    let Ok(s) = origin.to_str() else {
+        return false;
+    };
+    const EXACT: &[&str] = &[
+        "https://pinguxx.github.io",
+        "https://canicas.onrender.com",
+        "https://rayuela-tgrr.onrender.com",
+        "https://basta-azbj.onrender.com",
+        "https://conquian-31gh.onrender.com",
+        "https://loteria-zhet.onrender.com",
+        "https://pirinola.onrender.com",
+        "https://shoots-ladders.onrender.com",
+        "https://oca-ox87.onrender.com",
+    ];
+    if EXACT.contains(&s) {
+        return true;
+    }
+    if s.starts_with("https://la-feria") && s.ends_with(".onrender.com") {
+        return true;
+    }
+    if s.starts_with("http://localhost:")
+        || s == "http://localhost"
+        || s.starts_with("http://127.0.0.1:")
+        || s == "http://127.0.0.1"
+    {
+        return true;
+    }
+    false
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -218,7 +283,9 @@ fn get_prizes_list() -> Vec<PrizeInfo> {
 
 pub fn app_router(state: AppState) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(tower_http::cors::Any)
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _| {
+            is_allowed_origin(origin)
+        }))
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -235,13 +302,25 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/prizes", get(prizes_handler))
         .route("/api/stats", get(stats_handler))
         .route("/api/redeem", post(redeem_handler))
+        .route("/api/launch-token", post(create_launch_token_handler))
         .route("/api/passport/quick", post(create_quick_passport_handler))
         .route("/api/passport/profile", post(update_profile_handler))
         .route("/api/passport/{id}", get(get_passport_handler))
+        .route(
+            "/api/passport/{id}/progress",
+            get(get_passport_progress_handler),
+        )
         .route("/api/passport/pin", post(set_pin_handler))
         .route("/api/passport/login", post(login_pin_handler))
         .route("/api/rewards/award", post(award_rewards_handler))
         .route("/api/passport/redeem", post(passport_redeem_handler))
+        .route("/api/challenges/claim", post(claim_challenge_handler))
+        .route("/api/mesa/create", post(create_mesa_handler))
+        .route("/api/mesa/{code}", get(get_mesa_handler))
+        .route("/api/mesa/{code}/join", post(join_mesa_handler))
+        .route("/api/mesa/{code}/vote", post(vote_mesa_handler))
+        .route("/api/mesa/{code}/launch", post(launch_mesa_handler))
+        .route("/api/mesa/{code}/favorites", post(favorite_mesa_handler))
         .route("/api/leaderboard", get(global_leaderboard_handler))
         .route("/api/leaderboard/{game_id}", get(game_leaderboard_handler))
         .route("/ws", get(ws_handler))
@@ -319,52 +398,16 @@ async fn stats_handler(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn redeem_handler(
-    State(state): State<AppState>,
-    Json(payload): Json<RedeemRequest>,
+    State(_state): State<AppState>,
+    Json(_payload): Json<RedeemRequest>,
 ) -> impl IntoResponse {
-    let prizes = get_prizes_list();
-    if let Some(prize) = prizes.into_iter().find(|p| p.id == payload.prize_id) {
-        if payload.user_tickets >= prize.cost {
-            state.tickets_redeemed.fetch_add(1, Ordering::Relaxed);
-            let remaining = payload.user_tickets - prize.cost;
-
-            // Broadcast celebration to all fair visitors
-            let announcement = format!(
-                "🎉 ¡Alguien acaba de canjear: {}! «{}»",
-                prize.name, prize.phrase
-            );
-            let _ = state.tx.send(announcement);
-
-            return (
-                StatusCode::OK,
-                Json(RedeemResponse {
-                    success: true,
-                    message: prize.phrase,
-                    prize_name: Some(prize.name),
-                    remaining_tickets: remaining,
-                }),
-            );
-        } else {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(RedeemResponse {
-                    success: false,
-                    message: "No tienes suficientes boletos para este premio.".into(),
-                    prize_name: None,
-                    remaining_tickets: payload.user_tickets,
-                }),
-            );
-        }
-    }
-
     (
-        StatusCode::NOT_FOUND,
-        Json(RedeemResponse {
-            success: false,
-            message: "Premio no encontrado en el catálogo de feria.".into(),
-            prize_name: None,
-            remaining_tickets: payload.user_tickets,
-        }),
+        StatusCode::GONE,
+        Json(serde_json::json!({
+            "success": false,
+            "message": "Este endpoint fue deshabilitado por seguridad. Usa /api/passport/redeem.",
+            "message_en": "This endpoint was disabled for security. Use /api/passport/redeem."
+        })),
     )
 }
 
@@ -395,8 +438,10 @@ pub struct LoginPinRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct AwardRewardRequest {
-    pub passport_id: String,
+    pub launch_token: Option<String>,
+    pub passport_id: Option<String>,
     pub game_id: String,
+    pub mesa_code: Option<String>,
     pub coins: i64,
     pub tickets: i64,
     pub score: i64,
@@ -404,9 +449,112 @@ pub struct AwardRewardRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct LaunchTokenRequest {
+    pub passport_id: String,
+    pub game_id: String,
+    pub mesa_code: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateMesaRequest {
+    pub name: String,
+    pub passport_id: String,
+    pub nickname: String,
+    pub avatar: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JoinMesaRequest {
+    pub passport_id: String,
+    pub nickname: String,
+    pub avatar: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VoteMesaRequest {
+    pub passport_id: String,
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LaunchMesaRequest {
+    pub game_id: String,
+    pub room_code: Option<String>,
+    pub room_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FavoriteMesaRequest {
+    pub game_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimChallengeRequest {
+    pub passport_id: String,
+    pub challenge_id: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct PassportRedeemRequest {
     pub passport_id: String,
     pub prize_id: String,
+}
+
+fn current_seasonal_event(ts: i64) -> serde_json::Value {
+    // Compute approximate UTC month from unix timestamp
+    let days = ts.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+
+    match month {
+        12 => serde_json::json!({
+            "id": "posadas",
+            "icon": "🎄",
+            "title_es": "Feria Navideña y Posadas",
+            "title_en": "Christmas Fair & Posadas",
+            "desc_es": "Reúne a tu familia desde cualquier país para jugar Lotería y Pirinola en las posadas.",
+            "desc_en": "Gather your family across borders for Loteria and Pirinola holiday nights."
+        }),
+        10 | 11 => serde_json::json!({
+            "id": "muertos",
+            "icon": "🌼",
+            "title_es": "Feria de Día de Muertos",
+            "title_en": "Day of the Dead Fair",
+            "desc_es": "Cempasúchil, calaveritas y partidas tradicionales para honrar nuestras raíces.",
+            "desc_en": "Marigolds, sugar skulls, and classic games celebrating our heritage."
+        }),
+        9 => serde_json::json!({
+            "id": "patrias",
+            "icon": "🇲🇽",
+            "title_es": "Feria de Fiestas Patrias",
+            "title_en": "Mexican Independence Fair",
+            "desc_es": "¡Viva México! Reta a tu familia en Conquián, Basta y Rayuela esta semana.",
+            "desc_en": "Challenge your family in Conquian, Basta, and Rayuela all week."
+        }),
+        _ => serde_json::json!({
+            "id": "pueblo",
+            "icon": "🎡",
+            "title_es": "Gran Feria de Pueblo",
+            "title_en": "Grand Town Fair",
+            "desc_es": "Los 8 puestos clásicos abiertos las 24 horas para jugar en familia.",
+            "desc_en": "All 8 classic booths open 24/7 for family game nights."
+        }),
+    }
+}
+
+fn challenge_definitions() -> Vec<(&'static str, &'static str, i64, i64, i64, &'static str)> {
+    // (id, period, target, coins, tickets, game_filter)
+    vec![
+        ("daily_play_1", "daily", 1, 20, 2, "any"),
+        ("daily_mini_2", "daily", 2, 15, 2, "mini_feria"),
+        ("weekly_variety_3", "weekly", 3, 60, 6, "distinct"),
+        ("weekly_loteria_3", "weekly", 3, 50, 5, "loteria"),
+    ]
 }
 
 async fn create_quick_passport_handler(
@@ -433,12 +581,141 @@ async fn update_profile_handler(
 
 async fn get_passport_handler(
     State(state): State<AppState>,
-    axum::extract::Path(id): axum::extract::Path<String>,
+    Path(id): Path<String>,
 ) -> Result<Json<db::Passport>, StatusCode> {
     match state.db.get_passport(&id) {
         Ok(Some(p)) => Ok(Json(p)),
         Ok(None) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+async fn get_passport_progress_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let progress = state
+        .db
+        .get_passport_progress(&id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let now = db::current_timestamp();
+    let event = current_seasonal_event(now);
+
+    let challenges: Vec<serde_json::Value> = challenge_definitions()
+        .into_iter()
+        .map(|(cid, period, target, coins, tickets, filter)| {
+            let current = match filter {
+                "any" => progress.today_total,
+                "distinct" => progress.games_played_ids.len() as i64,
+                "mini_feria" => *progress.today_by_game.get("mini_feria").unwrap_or(&0),
+                game => {
+                    if period == "daily" {
+                        *progress.today_by_game.get(game).unwrap_or(&0)
+                    } else {
+                        *progress.week_by_game.get(game).unwrap_or(&0)
+                    }
+                }
+            };
+            let claimed = progress.claimed_challenges.iter().any(|c| c == cid);
+            serde_json::json!({
+                "id": cid,
+                "period": period,
+                "target": target,
+                "current": current.min(target),
+                "coins": coins,
+                "tickets": tickets,
+                "claimed": claimed,
+                "can_claim": !claimed && current >= target,
+            })
+        })
+        .collect();
+
+    Ok(Json(serde_json::json!({
+        "redeemed_prizes": progress.redeemed_prizes,
+        "achievements": progress.achievements,
+        "games_played_ids": progress.games_played_ids,
+        "challenges": challenges,
+        "seasonal_event": event,
+    })))
+}
+
+async fn claim_challenge_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<ClaimChallengeRequest>,
+) -> Result<Json<db::Passport>, (StatusCode, String)> {
+    let Some((_, period, target, reward_coins, reward_tickets, filter)) = challenge_definitions()
+        .into_iter()
+        .find(|(cid, _, _, _, _, _)| *cid == payload.challenge_id)
+    else {
+        return Err((StatusCode::NOT_FOUND, "Reto no encontrado".into()));
+    };
+
+    let progress = state
+        .db
+        .get_passport_progress(&payload.passport_id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let current = match filter {
+        "any" => progress.today_total,
+        "distinct" => progress.games_played_ids.len() as i64,
+        "mini_feria" => *progress.today_by_game.get("mini_feria").unwrap_or(&0),
+        game => {
+            if period == "daily" {
+                *progress.today_by_game.get(game).unwrap_or(&0)
+            } else {
+                *progress.week_by_game.get(game).unwrap_or(&0)
+            }
+        }
+    };
+
+    if current < target {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Aún no cumples el objetivo de este reto".into(),
+        ));
+    }
+
+    let period_key = if period == "daily" {
+        progress.day_key
+    } else {
+        progress.week_key
+    };
+
+    match state.db.claim_challenge(
+        &payload.passport_id,
+        &payload.challenge_id,
+        &period_key,
+        reward_coins,
+        reward_tickets,
+    ) {
+        Ok(Ok(p)) => Ok(Json(p)),
+        Ok(Err(msg)) => Err((StatusCode::BAD_REQUEST, msg.into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+async fn create_launch_token_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<LaunchTokenRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let game_id = payload.game_id.trim();
+    if game_id != "mini_feria" && !VALID_GAME_IDS.contains(&game_id) {
+        return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
+    }
+
+    match state.db.create_launch_token(
+        &payload.passport_id,
+        game_id,
+        payload.mesa_code.as_deref(),
+        4 * 3600,
+    ) {
+        Ok(Some((token, expires_at))) => Ok(Json(serde_json::json!({
+            "token": token,
+            "expires_at": expires_at,
+            "game_id": game_id,
+        }))),
+        Ok(None) => Err((StatusCode::NOT_FOUND, "Pasaporte no encontrado".into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
 
@@ -463,9 +740,19 @@ async fn login_pin_handler(
     State(state): State<AppState>,
     Json(payload): Json<LoginPinRequest>,
 ) -> Result<Json<db::Passport>, (StatusCode, String)> {
+    let key = payload.nickname.trim().to_lowercase();
+    if !check_rate_limit(&state.pin_login_attempts, &key, 5, 60, false) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Demasiados intentos. Espera un minuto.".into(),
+        ));
+    }
     match state.db.login_with_pin(&payload.nickname, &payload.pin) {
         Ok(Some(p)) => Ok(Json(p)),
-        Ok(None) => Err((StatusCode::UNAUTHORIZED, "Apodo o PIN incorrecto".into())),
+        Ok(None) => {
+            check_rate_limit(&state.pin_login_attempts, &key, 5, 60, true);
+            Err((StatusCode::UNAUTHORIZED, "Apodo o PIN incorrecto".into()))
+        }
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
@@ -474,20 +761,91 @@ async fn award_rewards_handler(
     State(state): State<AppState>,
     Json(payload): Json<AwardRewardRequest>,
 ) -> Result<Json<db::Passport>, (StatusCode, String)> {
+    let clean_game = payload.game_id.trim();
+    if clean_game != "mini_feria" && !VALID_GAME_IDS.contains(&clean_game) {
+        return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
+    }
+
+    let (resolved_passport_id, token_mesa_code) =
+        if let Some(tok) = payload.launch_token.as_deref().filter(|t| !t.is_empty()) {
+            match state.db.verify_launch_token(tok, clean_game) {
+                Ok(Some((pid, mcode))) => (pid, mcode),
+                Ok(None) => {
+                    return Err((
+                        StatusCode::UNAUTHORIZED,
+                        "Token de juego inválido o expirado".into(),
+                    ))
+                }
+                Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+            }
+        } else if let Some(pid) = payload.passport_id.as_deref().filter(|p| !p.is_empty()) {
+            (pid.to_string(), None)
+        } else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Se requiere launch_token o passport_id".into(),
+            ));
+        };
+
+    if !check_rate_limit(
+        &state.reward_rate_limits,
+        &resolved_passport_id,
+        20,
+        60,
+        true,
+    ) {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "Demasiadas recompensas seguidas. Espera un momento.".into(),
+        ));
+    }
+
+    let (max_coins, max_tickets, max_score) = if clean_game == "mini_feria" {
+        (100, 3, 100)
+    } else {
+        (150, 10, 10_000)
+    };
+    let safe_coins = payload.coins.clamp(0, max_coins);
+    let safe_tickets = payload.tickets.clamp(0, max_tickets);
+    let safe_score = payload.score.clamp(0, max_score);
+
     match state.db.award_rewards(
-        &payload.passport_id,
-        &payload.game_id,
-        payload.coins,
-        payload.tickets,
-        payload.score,
+        &resolved_passport_id,
+        clean_game,
+        safe_coins,
+        safe_tickets,
+        safe_score,
         payload.note.as_deref(),
     ) {
         Ok(Some(p)) => {
-            let announcement = format!(
-                "🏆 ¡{} acaba de ganar 🪙 +{} monedas y 🎫 +{} boletos en {}!",
-                p.nickname, payload.coins, payload.tickets, payload.game_id
-            );
-            let _ = state.tx.send(announcement);
+            let mesa_code = token_mesa_code.or(payload.mesa_code);
+            if let Some(code) = mesa_code.as_deref().filter(|c| !c.trim().is_empty()) {
+                let pts = safe_coins.max(10);
+                if state
+                    .db
+                    .add_mesa_points(code, &resolved_passport_id, pts, 1)
+                    .unwrap_or(false)
+                {
+                    let msg = serde_json::json!({
+                        "type": "mesa_update",
+                        "code": code.trim().to_uppercase(),
+                    });
+                    let _ = state.tx.send(msg.to_string());
+                }
+            }
+
+            let _ = state
+                .db
+                .evaluate_and_unlock_achievements(&resolved_passport_id);
+
+            let announcement = serde_json::json!({
+                "type": "reward_earned",
+                "nickname": p.nickname,
+                "coins": safe_coins,
+                "tickets": safe_tickets,
+                "game_id": clean_game,
+            });
+            let _ = state.tx.send(announcement.to_string());
             Ok(Json(p))
         }
         Ok(None) => Err((StatusCode::NOT_FOUND, "Pasaporte no encontrado".into())),
@@ -510,14 +868,143 @@ async fn passport_redeem_handler(
         prize.cost as i64,
     ) {
         Ok(Ok(p)) => {
-            let announcement = format!(
-                "🎁 ¡{} acaba de canjear: {}! «{}»",
-                p.nickname, prize.name, prize.phrase
-            );
-            let _ = state.tx.send(announcement);
+            state.tickets_redeemed.fetch_add(1, Ordering::Relaxed);
+            let _ = state
+                .db
+                .evaluate_and_unlock_achievements(&payload.passport_id);
+            let announcement = serde_json::json!({
+                "type": "prize_redeemed",
+                "nickname": p.nickname,
+                "prize_id": prize.id,
+                "prize_name": prize.name,
+            });
+            let _ = state.tx.send(announcement.to_string());
             Ok(Json(p))
         }
         Ok(Err(msg)) => Err((StatusCode::BAD_REQUEST, msg.into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+async fn create_mesa_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateMesaRequest>,
+) -> Result<Json<db::MesaState>, (StatusCode, String)> {
+    let mesa = state
+        .db
+        .create_mesa(
+            &payload.name,
+            &payload.passport_id,
+            &payload.nickname,
+            &payload.avatar,
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(mesa))
+}
+
+async fn get_mesa_handler(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<Json<db::MesaState>, StatusCode> {
+    match state.db.get_mesa(&code) {
+        Ok(Some(m)) => Ok(Json(m)),
+        Ok(None) => Err(StatusCode::NOT_FOUND),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+async fn join_mesa_handler(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(payload): Json<JoinMesaRequest>,
+) -> Result<Json<db::MesaState>, (StatusCode, String)> {
+    match state.db.join_mesa(
+        &code,
+        &payload.passport_id,
+        &payload.nickname,
+        &payload.avatar,
+    ) {
+        Ok(Some(m)) => {
+            let msg = serde_json::json!({
+                "type": "mesa_update",
+                "code": m.code,
+                "joined_nickname": payload.nickname,
+            });
+            let _ = state.tx.send(msg.to_string());
+            Ok(Json(m))
+        }
+        Ok(None) => Err((StatusCode::NOT_FOUND, "Mesa no encontrada".into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+async fn vote_mesa_handler(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(payload): Json<VoteMesaRequest>,
+) -> Result<Json<db::MesaState>, (StatusCode, String)> {
+    if !VALID_GAME_IDS.contains(&payload.game_id.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
+    }
+    match state
+        .db
+        .vote_mesa_game(&code, &payload.passport_id, &payload.game_id)
+    {
+        Ok(Some(m)) => {
+            let msg = serde_json::json!({ "type": "mesa_update", "code": m.code });
+            let _ = state.tx.send(msg.to_string());
+            Ok(Json(m))
+        }
+        Ok(None) => Err((StatusCode::NOT_FOUND, "Mesa no encontrada".into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+async fn launch_mesa_handler(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(payload): Json<LaunchMesaRequest>,
+) -> Result<Json<db::MesaState>, (StatusCode, String)> {
+    if !VALID_GAME_IDS.contains(&payload.game_id.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
+    }
+    match state.db.launch_mesa_game(
+        &code,
+        &payload.game_id,
+        payload.room_code.as_deref(),
+        payload.room_url.as_deref(),
+    ) {
+        Ok(Some(m)) => {
+            let msg = serde_json::json!({
+                "type": "mesa_launch",
+                "code": m.code,
+                "game_id": m.active_game_id,
+                "room_code": m.active_room_code,
+                "room_url": m.active_room_url,
+            });
+            let _ = state.tx.send(msg.to_string());
+            Ok(Json(m))
+        }
+        Ok(None) => Err((StatusCode::NOT_FOUND, "Mesa no encontrada".into())),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+async fn favorite_mesa_handler(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(payload): Json<FavoriteMesaRequest>,
+) -> Result<Json<db::MesaState>, (StatusCode, String)> {
+    if !VALID_GAME_IDS.contains(&payload.game_id.as_str()) {
+        return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
+    }
+    match state.db.toggle_mesa_favorite(&code, &payload.game_id) {
+        Ok(Some(m)) => {
+            let msg = serde_json::json!({ "type": "mesa_update", "code": m.code });
+            let _ = state.tx.send(msg.to_string());
+            Ok(Json(m))
+        }
+        Ok(None) => Err((StatusCode::NOT_FOUND, "Mesa no encontrada".into())),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
@@ -724,6 +1211,8 @@ async fn main() {
         tx,
         start_time: Instant::now(),
         db,
+        reward_rate_limits: Arc::new(Mutex::new(HashMap::new())),
+        pin_login_attempts: Arc::new(Mutex::new(HashMap::new())),
     };
 
     let app = app_router(state);
@@ -767,6 +1256,8 @@ mod tests {
             tx,
             start_time: Instant::now(),
             db,
+            reward_rate_limits: Arc::new(Mutex::new(HashMap::new())),
+            pin_login_attempts: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -976,5 +1467,270 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_launch_token_security_and_legacy_redeem() {
+        let app = app_router(test_state());
+
+        // Legacy /api/redeem should return 410 Gone
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/redeem")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({ "prize_id": "puerquito", "user_tickets": 999 })
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::GONE);
+
+        // Create passport
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/passport/quick")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({ "nickname": "Elena", "avatar": "👑" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 16)
+            .await
+            .unwrap();
+        let passport: db::Passport = serde_json::from_slice(&bytes).unwrap();
+
+        // Mint launch token for loteria
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/launch-token")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": passport.id,
+                            "game_id": "loteria"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 16)
+            .await
+            .unwrap();
+        let tok_json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let token = tok_json["token"].as_str().unwrap().to_string();
+
+        // Invalid token rejected with 401
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/rewards/award")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "launch_token": "flt_bad_token",
+                            "game_id": "loteria",
+                            "coins": 50,
+                            "tickets": 2,
+                            "score": 100
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Valid token awards rewards and clamps excessive values
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/rewards/award")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "launch_token": token,
+                            "game_id": "loteria",
+                            "coins": 99999,
+                            "tickets": 9999,
+                            "score": 500
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 16)
+            .await
+            .unwrap();
+        let updated: db::Passport = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(updated.coins, 50 + 150); // clamped to 150
+        assert_eq!(updated.tickets, 5 + 10); // clamped to 10
+    }
+
+    #[tokio::test]
+    async fn test_mesa_and_challenges_api_flow() {
+        let app = app_router(test_state());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/passport/quick")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({ "nickname": "Papa", "avatar": "🤠" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let p: db::Passport = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+
+        // Create Mesa Familiar
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/mesa/create")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "name": "Navidad Familia",
+                            "passport_id": p.id,
+                            "nickname": p.nickname,
+                            "avatar": p.avatar
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mesa: db::MesaState = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(mesa.name, "Navidad Familia");
+
+        // Vote
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/mesa/{}/vote", mesa.code))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": p.id,
+                            "game_id": "loteria"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Award a play in loteria tied to mesa
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/rewards/award")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": p.id,
+                            "game_id": "loteria",
+                            "mesa_code": mesa.code,
+                            "coins": 30,
+                            "tickets": 2,
+                            "score": 100
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Verify progress & claim daily_play_1
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/passport/{}/progress", p.id))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let prog: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(prog["challenges"][0]["id"], "daily_play_1");
+        assert_eq!(prog["challenges"][0]["can_claim"], true);
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/challenges/claim")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": p.id,
+                            "challenge_id": "daily_play_1"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }

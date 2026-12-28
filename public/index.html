@@ -4,13 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
   <meta name="theme-color" content="#0a111c" />
-  <meta name="description" content="🎪 La Feria • Colección de juegos tradicionales mexicanos multijugador en línea: Canicas 3D, Basta Online, Lotería Mexicana, Pirinola, Serpientes y Escaleras y El Juego de la Oca." />
+  <meta name="description" content="🎪 La Feria • Colección de juegos tradicionales mexicanos multijugador en línea: Canicas 3D, Rayuela, Basta Online, Conquián, Lotería Mexicana, Pirinola, Serpientes y Escaleras y El Juego de la Oca." />
   <title>🎪 La Feria • Juegos Tradicionales Mexicanos Online</title>
 
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='52' font-size='52'%3E%F0%9F%8E%AA%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <a href="#mainContent" class="skip-link" id="skipLink">Saltar al contenido principal</a>
 
   <!-- Festive Papel Picado Garland -->
   <div class="papel-garland" aria-hidden="true">
@@ -44,36 +45,45 @@
 
   <!-- Navigation Bar -->
   <header class="top-nav">
-    <a href="#" class="nav-brand">
-      <span class="nav-logo-icon">🎪</span>
+    <a href="#" class="nav-brand" aria-label="La Feria — inicio">
+      <span class="nav-logo-icon" aria-hidden="true">🎪</span>
       <span class="nav-brand-text">LA FERIA</span>
       <span class="nav-tagline" id="navTagline">Juegos Tradicionales Mexicanos</span>
     </a>
 
-    <div class="nav-controls">
-      <button class="passport-badge" id="btnPassportToggle" title="Tu Pasaporte de la Feria • Monedas y Boletos / Your Fair Passport">
-        <span id="passportAvatar">🤼</span>
-        <span id="passportNick" class="passport-nick">Invitado</span>
-        <span class="passport-pill-stat">🪙 <strong id="passportCoins">50</strong></span>
-        <span class="passport-pill-stat">🎫 <strong id="passportTickets">5</strong></span>
+    <nav class="nav-controls" aria-label="Controles de La Feria">
+      <button type="button" class="btn-control btn-mesa-nav" id="btnMesaToggle" aria-label="Abrir Mesa Familiar para jugar en familia" title="Mesa Familiar / Family Table">
+        <span aria-hidden="true">👨‍👩‍👧‍👦</span> <span id="navMesaLabel">Mesa Familiar</span>
       </button>
-      <button class="btn-control" id="btnAudioToggle" title="Activar/Desactivar efectos de sonido / Toggle sound effects">
+      <button type="button" class="passport-badge" id="btnPassportToggle" aria-label="Abrir Pasaporte de la Feria, monedas, boletos y premios" title="Tu Pasaporte de la Feria • Monedas y Boletos / Your Fair Passport">
+        <span id="passportAvatar" aria-hidden="true">🤼</span>
+        <span id="passportNick" class="passport-nick">Invitado</span>
+        <span class="passport-pill-stat"><span aria-hidden="true">🪙</span> <strong id="passportCoins">50</strong></span>
+        <span class="passport-pill-stat"><span aria-hidden="true">🎫</span> <strong id="passportTickets">5</strong></span>
+      </button>
+      <button type="button" class="btn-control" id="btnAudioToggle" aria-pressed="false" aria-label="Activar o desactivar efectos de sonido" title="Activar/Desactivar efectos de sonido / Toggle sound effects">
         🔇 Sonido: OFF
       </button>
-      <button class="btn-control" id="btnMusicToggle" title="Tocar música de organillo de feria / Play carousel music">
+      <button type="button" class="btn-control" id="btnMusicToggle" aria-pressed="false" aria-label="Tocar o pausar música de organillo" title="Tocar música de organillo de feria / Play carousel music">
         🎵 Organillo: OFF
       </button>
-      <button class="btn-control" id="btnThemeToggle" title="Cambiar tema visual / Change visual theme">
+      <button type="button" class="btn-control" id="btnAmbienceToggle" aria-pressed="false" aria-label="Activar o desactivar sonido ambiente de feria" title="Ambiente de feria / Fairground ambience">
+        🎪 Ambiente: OFF
+      </button>
+      <button type="button" class="btn-control" id="btnThemeToggle" aria-label="Cambiar tema visual de la feria" title="Cambiar tema visual / Change visual theme">
         🏮 Noche de Feria
       </button>
-      <button class="btn-control" id="btnLangToggle" title="Cambiar idioma / Switch language" style="border-color: var(--accent-gold); color: var(--accent-gold); font-weight: 800;">
+      <button type="button" class="btn-control" id="btnLangToggle" aria-label="Cambiar idioma entre español e inglés" title="Cambiar idioma / Switch language" style="border-color: var(--accent-gold); color: var(--accent-gold); font-weight: 800;">
         🌐 ES
       </button>
-    </div>
+    </nav>
   </header>
 
+  <!-- Live Toast / Notification Region -->
+  <div id="feriaToastContainer" class="feria-toast-container" aria-live="polite" aria-atomic="true"></div>
+
   <!-- Main Content Container -->
-  <main class="container">
+  <main class="container" id="mainContent">
 
     <!-- Hero Section -->
     <section class="hero">
@@ -83,11 +93,17 @@
         Los juegos tradicionales más queridos de México y de siempre, reunidos para jugar en línea con amigos y familia directo en tu navegador.
       </p>
 
+      <div class="hero-family-cta">
+        <button type="button" class="btn-family-hero" id="btnHeroCreateMesa">
+          <span aria-hidden="true">👨‍👩‍👧‍👦</span> <span id="heroFamilyCtaText">Armar Mesa Familiar (1 link para toda la noche)</span>
+        </button>
+      </div>
+
       <!-- Interactive Mini-Booth Widget -->
       <div class="hero-mini-booth">
         <div class="mini-booth-header">
           <div class="mini-booth-title" id="miniBoothTitle">
-            <span>🔮</span> Puesto de la Suerte: ¡Tira la Canica de Prueba!
+            <span aria-hidden="true">🔮</span> Puesto de la Suerte: ¡Tira la Canica de Prueba!
           </div>
           <div id="miniBoothSub" style="font-family: var(--font-accent); font-size: 12px; color: var(--accent-gold);">
             Gana boletos para los premios
@@ -96,45 +112,81 @@
 
         <div class="mini-booth-content">
           <div class="mini-canvas-container">
-            <canvas id="miniFeriaCanvas" width="260" height="130"></canvas>
+            <canvas id="miniFeriaCanvas" width="260" height="130" role="img" aria-label="Mini tablero de canicas con clavos de latón"></canvas>
             <div id="miniCanvasNote" style="font-size: 11px; color: var(--text-muted); margin-top: 6px;">
               Rebote físico en clavos de latón
             </div>
           </div>
 
           <div class="mini-booth-actions">
-            <div class="mini-booth-phrase" id="miniBoothPhrase">
+            <div class="mini-booth-phrase" id="miniBoothPhrase" aria-live="polite">
               🎪 «¡Pásele, pásele a probar suerte!»
             </div>
-            <button class="btn-launch-mini" id="btnLaunchMini">
-              <span>🚀</span> <span id="btnLaunchText">¡Soltar Canica! (Gratis)</span>
+            <button type="button" class="btn-launch-mini" id="btnLaunchMini">
+              <span aria-hidden="true">🚀</span> <span id="btnLaunchText">¡Soltar Canica! (Gratis)</span>
             </button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Filters & Search Section -->
-    <section class="filter-section" aria-label="Filtros de juegos">
-      <div class="filter-pills">
-        <button class="filter-btn active" data-filter="all" id="filterBtnAll">
-          <span>🎪</span> Todos los Puestos (8)
+    <!-- Seasonal Event & Daily/Weekly Challenges Strip -->
+    <section class="seasonal-challenges-section" id="seasonalChallengesSection" aria-label="Evento de temporada y retos de la feria">
+      <div id="seasonalBanner" class="seasonal-banner">
+        <!-- Populated by app.js -->
+      </div>
+      <div id="challengesGrid" class="challenges-grid">
+        <!-- Populated by app.js -->
+      </div>
+    </section>
+
+    <!-- Discovery Strip: Featured Game of the Day + Recently Played -->
+    <section class="discovery-section" aria-label="Juego destacado y recientes">
+      <div id="featuredGameCard" class="featured-game-card">
+        <!-- Populated by app.js -->
+      </div>
+      <div id="recentlyPlayedStrip" class="recently-played-strip" hidden>
+        <!-- Populated by app.js -->
+      </div>
+    </section>
+
+    <!-- Filters, View Toggle & Search Section -->
+    <section class="filter-section" aria-label="Filtros y vista de juegos">
+      <div class="filter-pills" role="group" aria-label="Categorías de juegos">
+        <button type="button" class="filter-btn active" data-filter="all" id="filterBtnAll" aria-pressed="true">
+          <span aria-hidden="true">🎪</span> Todos los Puestos (8)
         </button>
-        <button class="filter-btn" data-filter="destreza" id="filterBtnDestreza">
-          <span>🎯</span> Destreza & Puntería (3)
+        <button type="button" class="filter-btn" data-filter="destreza" id="filterBtnDestreza" aria-pressed="false">
+          <span aria-hidden="true">🎯</span> Destreza & Puntería (3)
         </button>
-        <button class="filter-btn" data-filter="palabras" id="filterBtnPalabras">
-          <span>✏️</span> Palabras & Mente (1)
+        <button type="button" class="filter-btn" data-filter="palabras" id="filterBtnPalabras" aria-pressed="false">
+          <span aria-hidden="true">✏️</span> Palabras & Mente (1)
         </button>
-        <button class="filter-btn" data-filter="tablero" id="filterBtnTablero">
-          <span>🎲</span> Tablero & Cartas (4)
+        <button type="button" class="filter-btn" data-filter="tablero" id="filterBtnTablero" aria-pressed="false">
+          <span aria-hidden="true">🎲</span> Tablero & Cartas (4)
         </button>
       </div>
 
-      <div class="search-box">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="searchInput" class="search-input" placeholder="Buscar juego o puesto de feria..." />
+      <div class="filter-right-controls">
+        <div class="view-toggle" role="group" aria-label="Cambiar entre vista de puestos y mapa interactivo">
+          <button type="button" class="view-toggle-btn active" id="btnViewGrid" aria-pressed="true">
+            <span aria-hidden="true">🎴</span> <span id="viewGridLabel">Puestos</span>
+          </button>
+          <button type="button" class="view-toggle-btn" id="btnViewMap" aria-pressed="false">
+            <span aria-hidden="true">🗺️</span> <span id="viewMapLabel">Mapa Plaza</span>
+          </button>
+        </div>
+
+        <div class="search-box">
+          <span class="search-icon" aria-hidden="true">🔍</span>
+          <input type="text" id="searchInput" class="search-input" aria-label="Buscar juego o puesto de feria" placeholder="Buscar juego o puesto de feria..." />
+        </div>
       </div>
+    </section>
+
+    <!-- Interactive Illustrated Feria Plaza Map View -->
+    <section id="feriaMapView" class="feria-map-section" aria-label="Mapa interactivo de la Plaza de La Feria" hidden>
+      <!-- Injected by app.js -->
     </section>
 
     <!-- Booths Grid (The 8 Games) -->
@@ -183,25 +235,38 @@
 
   </main>
 
-  <!-- Modal for Rules and Details -->
-  <div class="modal-overlay" id="gameModalOverlay" role="dialog" aria-modal="true">
+  <!-- Modal for Rules, Regional History and Details -->
+  <div class="modal-overlay" id="gameModalOverlay" role="dialog" aria-modal="true" aria-label="Detalles del juego">
     <div class="modal-container">
-      <button class="modal-close-btn" id="modalCloseBtn" aria-label="Cerrar ventana">✕</button>
+      <button type="button" class="modal-close-btn" id="modalCloseBtn" aria-label="Cerrar ventana">✕</button>
       <div class="modal-content" id="modalContent">
         <!-- Injected dynamically -->
       </div>
     </div>
   </div>
 
-  <!-- Modal for Passport Profile & Cloud PIN -->
-  <div class="modal-overlay" id="passportModalOverlay" role="dialog" aria-modal="true">
+  <!-- Modal for Passport Profile, Prize Shelf, Achievements & Cloud PIN -->
+  <div class="modal-overlay" id="passportModalOverlay" role="dialog" aria-modal="true" aria-label="Pasaporte de la Feria">
     <div class="modal-container passport-modal-card">
-      <button class="modal-close-btn" id="passportModalCloseBtn" aria-label="Cerrar ventana">✕</button>
+      <button type="button" class="modal-close-btn" id="passportModalCloseBtn" aria-label="Cerrar ventana">✕</button>
       <div class="modal-content" id="passportModalContent">
         <!-- Injected dynamically by app.js -->
       </div>
     </div>
   </div>
+
+  <!-- Modal for Mesa Familiar (Private Family Room & Cross-Game Handoff) -->
+  <div class="modal-overlay" id="mesaModalOverlay" role="dialog" aria-modal="true" aria-label="Mesa Familiar">
+    <div class="modal-container mesa-modal-card">
+      <button type="button" class="modal-close-btn" id="mesaModalCloseBtn" aria-label="Cerrar ventana">✕</button>
+      <div class="modal-content" id="mesaModalContent">
+        <!-- Injected dynamically by app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Confetti / Ticket Celebration Layer -->
+  <div id="celebrationLayer" class="celebration-layer" aria-hidden="true"></div>
 
   <!-- Footer -->
   <footer>

@@ -363,6 +363,70 @@ class FairAudioEngine {
       return true;
     }
   }
+
+  toggleAmbience() {
+    this.init();
+    if (this.ambiencePlaying) {
+      if (this.ambienceSource) {
+        try { this.ambienceSource.stop(); } catch (_) {}
+        this.ambienceSource = null;
+      }
+      if (this.ambienceChimeTimer) {
+        clearInterval(this.ambienceChimeTimer);
+        this.ambienceChimeTimer = null;
+      }
+      this.ambiencePlaying = false;
+      return false;
+    }
+
+    // Soft filtered pink-ish murmur to evoke a distant fairground plaza
+    const bufferSize = this.ctx.sampleRate * 2;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = (lastOut + 0.02 * white) / 1.02;
+      lastOut = data[i];
+      data[i] *= 0.8;
+    }
+    const source = this.ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 420;
+    filter.Q.value = 0.7;
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.035;
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    source.start();
+
+    this.ambienceSource = source;
+    this.ambiencePlaying = true;
+    this.ambienceChimeTimer = setInterval(() => {
+      if (!this.ambiencePlaying || !state.audioEnabled) return;
+      if (Math.random() < 0.35) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const now = this.ctx.currentTime;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880 + Math.random() * 440, now);
+        g.gain.setValueAtTime(0.02, now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.6);
+      }
+    }, 3200);
+    return true;
+  }
 }
 
 const audio = new FairAudioEngine();
@@ -838,21 +902,102 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function getGameLaunchUrl(baseUrl) {
+function getGameLaunchUrl(baseUrl, options) {
+  const opts = options || {};
   try {
     const url = new URL(baseUrl, window.location.href);
     if (state.passport) {
-      url.searchParams.set('pass', state.passport.id);
       url.searchParams.set('player', state.passport.nickname || 'Marchante');
-      url.searchParams.set('name', state.passport.nickname || 'Marchante');
       url.searchParams.set('avatar', state.passport.avatar || '🤼');
       url.searchParams.set('hub', window.location.origin);
+      url.searchParams.set('lang', state.lang || 'es');
       url.searchParams.set('feria', '1');
+    }
+    if (opts.token) {
+      url.searchParams.set('token', opts.token);
+    }
+    if (opts.mesaCode || (state.currentMesa && state.currentMesa.code)) {
+      url.searchParams.set('mesa', opts.mesaCode || state.currentMesa.code);
+    }
+    if (opts.roomCode) {
+      url.searchParams.set('room', opts.roomCode);
     }
     return url.toString();
   } catch (e) {
     return baseUrl;
   }
+}
+
+async function launchGameWithToken(gameId, extraOpts) {
+  const game = GAMES_DATA.find(g => g.id === gameId);
+  if (!game) return;
+  const opts = extraOpts || {};
+  audio.playWoodClick();
+  recordRecentGame(gameId);
+
+  let token = '';
+  if (state.passport && state.passport.id) {
+    try {
+      const res = await fetch('/api/launch-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          passport_id: state.passport.id,
+          game_id: gameId,
+          mesa_code: opts.mesaCode || (state.currentMesa ? state.currentMesa.code : null)
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        token = data.token || '';
+      }
+    } catch (_) {
+      // Static / offline fallback: launch without sensitive passport ID in URL
+    }
+  }
+
+  const targetUrl = getGameLaunchUrl(opts.roomUrl || game.playUrl, {
+    token,
+    mesaCode: opts.mesaCode || (state.currentMesa ? state.currentMesa.code : ''),
+    roomCode: opts.roomCode || ''
+  });
+  window.open(targetUrl, '_blank', 'noopener,noreferrer');
+}
+
+const RECENT_GAMES_KEY = 'la_feria_recent_games_v1';
+const SAVED_MESAS_KEY = 'la_feria_saved_mesas_v1';
+
+function loadRecentGames() {
+  try {
+    const raw = localStorage.getItem(RECENT_GAMES_KEY);
+    if (raw) state.recentGames = JSON.parse(raw).slice(0, 4);
+  } catch (_) {}
+}
+
+function recordRecentGame(gameId) {
+  state.recentGames = [gameId, ...state.recentGames.filter(id => id !== gameId)].slice(0, 4);
+  try {
+    localStorage.setItem(RECENT_GAMES_KEY, JSON.stringify(state.recentGames));
+  } catch (_) {}
+  renderDiscoveryStrip();
+}
+
+function getSavedMesas() {
+  try {
+    const raw = localStorage.getItem(SAVED_MESAS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveMesaLocally(mesa) {
+  if (!mesa || !mesa.code) return;
+  try {
+    const list = getSavedMesas().filter(m => m.code !== mesa.code);
+    list.unshift({ code: mesa.code, name: mesa.name });
+    localStorage.setItem(SAVED_MESAS_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch (_) {}
 }
 
 // Passport & Economy Constants
@@ -940,6 +1085,7 @@ async function initPassport() {
   }
 
   renderBooths();
+  fetchPassportProgress();
 }
 
 function savePassportLocally(p) {
@@ -1331,6 +1477,32 @@ function updateLanguageElements() {
   const musicBtn = document.getElementById('btnMusicToggle');
   if (musicBtn) musicBtn.textContent = audio.musicPlaying ? t.musicOn : t.musicOff;
 
+  const ambBtn = document.getElementById('btnAmbienceToggle');
+  if (ambBtn) {
+    ambBtn.textContent = audio.ambiencePlaying
+      ? (state.lang === 'es' ? '🎪 Ambiente: ON' : '🎪 Ambience: ON')
+      : (state.lang === 'es' ? '🎪 Ambiente: OFF' : '🎪 Ambience: OFF');
+  }
+
+  const navMesaLabel = document.getElementById('navMesaLabel');
+  if (navMesaLabel) navMesaLabel.textContent = state.lang === 'es' ? 'Mesa Familiar' : 'Family Table';
+
+  const heroFamilyCtaText = document.getElementById('heroFamilyCtaText');
+  if (heroFamilyCtaText) {
+    heroFamilyCtaText.textContent = state.lang === 'es'
+      ? 'Armar Mesa Familiar (1 link para toda la noche)'
+      : 'Start a Family Table (1 link for the whole night)';
+  }
+
+  const skipLink = document.getElementById('skipLink');
+  if (skipLink) skipLink.textContent = state.lang === 'es' ? 'Saltar al contenido principal' : 'Skip to main content';
+
+  const viewGridLabel = document.getElementById('viewGridLabel');
+  if (viewGridLabel) viewGridLabel.textContent = state.lang === 'es' ? 'Puestos' : 'Booths';
+
+  const viewMapLabel = document.getElementById('viewMapLabel');
+  if (viewMapLabel) viewMapLabel.textContent = state.lang === 'es' ? 'Mapa Plaza' : 'Plaza Map';
+
   const themeBtn = document.getElementById('btnThemeToggle');
   if (themeBtn) themeBtn.textContent = t.themes[state.theme] || t.themes.noche;
 
@@ -1419,6 +1591,8 @@ function setLanguage(newLang) {
   state.lang = newLang;
   audio.playWoodClick();
   updateLanguageElements();
+  renderDiscoveryStrip();
+  renderSeasonalAndChallenges();
   renderBooths();
   renderPrizes();
   randomizePhrase();
@@ -1426,6 +1600,10 @@ function setLanguage(newLang) {
   // If modal is currently open, refresh it
   if (state.activeModalGameId) {
     openGameModal(state.activeModalGameId);
+  }
+  const mesaOverlay = document.getElementById('mesaModalOverlay');
+  if (mesaOverlay && mesaOverlay.classList.contains('active')) {
+    renderMesaModal();
   }
 }
 
@@ -1446,9 +1624,40 @@ function initWebSocket() {
     socket.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        const phraseEl = document.getElementById('miniBoothPhrase');
         if (data.type === 'fair_shout' && data.text) {
-          const phraseEl = document.getElementById('miniBoothPhrase');
           if (phraseEl) phraseEl.textContent = `📣 ${data.text}`;
+        } else if (data.type === 'reward_earned') {
+          const msg = state.lang === 'es'
+            ? `🏆 ¡${data.nickname} ganó +${data.coins} monedas y +${data.tickets} boletos en ${data.game_id}!`
+            : `🏆 ${data.nickname} earned +${data.coins} coins and +${data.tickets} tickets in ${data.game_id}!`;
+          if (phraseEl) phraseEl.textContent = msg;
+        } else if (data.type === 'prize_redeemed') {
+          const prizeObj = PRIZES_DATA.find(p => p.id === data.prize_id);
+          const pName = prizeObj ? (prizeObj[state.lang] || prizeObj.es).name : data.prize_name;
+          const msg = state.lang === 'es'
+            ? `🎁 ¡${data.nickname} acaba de canjear: ${pName}!`
+            : `🎁 ${data.nickname} just redeemed: ${pName}!`;
+          if (phraseEl) phraseEl.textContent = msg;
+          showFeriaToast(msg);
+        } else if (data.type === 'mesa_update' && state.currentMesa && data.code === state.currentMesa.code) {
+          refreshCurrentMesa();
+          if (data.joined_nickname) {
+            showFeriaToast(
+              state.lang === 'es'
+                ? `👋 ¡${data.joined_nickname} se unió a la Mesa!`
+                : `👋 ${data.joined_nickname} joined the Family Table!`
+            );
+          }
+        } else if (data.type === 'mesa_launch' && state.currentMesa && data.code === state.currentMesa.code) {
+          refreshCurrentMesa();
+          const g = GAMES_DATA.find(x => x.id === data.game_id);
+          const title = g ? (g[state.lang] || g.es).title : data.game_id;
+          showFeriaToast(
+            state.lang === 'es'
+              ? `🎮 ¡Tu familia va a jugar ${title}! Abre la Mesa para entrar.`
+              : `🎮 Your family is starting ${title}! Open the Table to join.`
+          );
         }
       } catch (e) {
         if (event.data && typeof event.data === 'string') {
@@ -1575,14 +1784,15 @@ function renderBooths() {
 
   container.innerHTML = filtered.map(game => {
     const d = game[state.lang] || game.es;
-    const launchUrl = getGameLaunchUrl(game.playUrl);
+    const meta = GAME_META[game.id] || {};
+    const op = meta.pregonero || {};
     return `
       <article class="booth-card" data-game-id="${game.id}">
         <div class="booth-roof">
           <div class="booth-roof-valance"></div>
         </div>
         <div class="booth-header">
-          <div class="booth-icon-box">${game.icon}</div>
+          <div class="booth-icon-box" aria-hidden="true">${game.icon}</div>
           <div class="booth-badges">
             <span class="badge-players">${d.categoryBadge}</span>
           </div>
@@ -1590,15 +1800,21 @@ function renderBooths() {
         <div class="booth-body">
           <h3 class="booth-title">${d.title}</h3>
           <div class="booth-subtitle">${d.subtitle}</div>
+          <div class="booth-meta-row">
+            ${meta.players ? `<span class="meta-chip"><span aria-hidden="true">👥</span> ${meta.players}</span>` : ''}
+            ${meta.duration ? `<span class="meta-chip"><span aria-hidden="true">⏱</span> ${meta.duration}</span>` : ''}
+            ${meta.difficulty ? `<span class="meta-chip"><span aria-hidden="true">⭐</span> ${meta.difficulty[state.lang] || meta.difficulty.es}</span>` : ''}
+          </div>
+          ${op.name ? `<div class="pregonero-line"><span aria-hidden="true">${op.avatar}</span> <strong>${escapeHtml(op.name)}:</strong> «${escapeHtml(op[state.lang] || op.es)}»</div>` : ''}
           <p class="booth-desc">${d.desc}</p>
           <ul class="booth-features">
-            ${d.features.map(f => `<li><span>✦</span> ${f}</li>`).join('')}
+            ${d.features.map(f => `<li><span aria-hidden="true">✦</span> ${f}</li>`).join('')}
           </ul>
           <div class="booth-actions">
-            <a href="${launchUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary-play" onclick="audio.playWoodClick()">
+            <button type="button" class="btn-primary-play" onclick="launchGameWithToken('${game.id}')" aria-label="${escapeHtml((state.lang === 'es' ? 'Jugar ' : 'Play ') + d.title)}">
               ${t.playBtn}
-            </a>
-            <button class="btn-secondary" onclick="openGameModal('${game.id}')">
+            </button>
+            <button type="button" class="btn-secondary" onclick="openGameModal('${game.id}')" aria-label="${escapeHtml((state.lang === 'es' ? 'Ver reglas e historia de ' : 'View rules and history for ') + d.title)}">
               ${t.rulesBtn}
             </button>
           </div>
@@ -1606,6 +1822,8 @@ function renderBooths() {
       </article>
     `;
   }).join('');
+
+  renderFeriaMap(filtered);
 }
 
 function renderPrizes() {
@@ -1695,25 +1913,40 @@ function openGameModal(gameId) {
 
   const t = I18N[state.lang] || I18N.es;
   const d = game[state.lang] || game.es;
-  const launchUrl = getGameLaunchUrl(game.playUrl);
+  const meta = GAME_META[game.id] || {};
+  const cultural = meta.cultural ? (meta.cultural[state.lang] || meta.cultural.es) : '';
 
   content.innerHTML = `
     <div style="display: flex; align-items: center; gap: 14px; margin-bottom: 16px;">
-      <div style="font-size: 40px; background: var(--bg-elevated); padding: 10px; border-radius: 14px; border: 1px solid var(--border-card);">${game.icon}</div>
+      <div style="font-size: 40px; background: var(--bg-elevated); padding: 10px; border-radius: 14px; border: 1px solid var(--border-card);" aria-hidden="true">${game.icon}</div>
       <div>
         <h2 style="font-family: var(--font-display); font-size: 24px; color: var(--accent-gold);">${d.title}</h2>
         <div style="font-family: var(--font-accent); color: var(--accent-rose); font-weight: 700; font-size: 14px;">${d.subtitle}</div>
       </div>
     </div>
 
-    <div style="margin-bottom: 20px; font-size: 15px; color: var(--text-muted); line-height: 1.6;">
+    <div class="booth-meta-row" style="margin-bottom: 14px;">
+      ${meta.players ? `<span class="meta-chip"><span aria-hidden="true">👥</span> ${meta.players}</span>` : ''}
+      ${meta.duration ? `<span class="meta-chip"><span aria-hidden="true">⏱</span> ${meta.duration}</span>` : ''}
+      ${meta.difficulty ? `<span class="meta-chip"><span aria-hidden="true">⭐</span> ${meta.difficulty[state.lang] || meta.difficulty.es}</span>` : ''}
+    </div>
+
+    <div style="margin-bottom: 16px; font-size: 15px; color: var(--text-muted); line-height: 1.6;">
       ${d.desc}
     </div>
 
-    <div style="background: var(--bg-elevated); border: 1px solid var(--border-card); border-radius: 14px; padding: 16px; margin-bottom: 20px;">
+    <div style="background: var(--bg-elevated); border: 1px solid var(--border-card); border-radius: 14px; padding: 16px; margin-bottom: 16px;">
       <h4 style="font-family: var(--font-accent); font-size: 14px; font-weight: 800; color: var(--accent-gold); margin-bottom: 8px;">${t.modalRulesTitle}</h4>
       <p style="font-size: 14px; color: var(--text-main); line-height: 1.6;">${d.rules}</p>
     </div>
+
+    ${cultural ? `
+    <div class="cultural-note-box">
+      <div style="font-weight: 800; color: var(--accent-cyan); margin-bottom: 4px;">
+        ${state.lang === 'es' ? '🌎 Variaciones Regionales e Historia' : '🌎 Regional Variations & Heritage'}
+      </div>
+      <div style="color: var(--text-main);">${escapeHtml(cultural)}</div>
+    </div>` : ''}
 
     <div style="margin-bottom: 24px;">
       <h4 style="font-family: var(--font-accent); font-size: 14px; font-weight: 800; color: var(--text-main); margin-bottom: 10px;">${t.modalIncludesTitle}</h4>
@@ -1722,13 +1955,13 @@ function openGameModal(gameId) {
       </ul>
     </div>
 
-    <div style="display: flex; gap: 12px; justify-content: flex-end;">
-      <button class="btn-secondary" onclick="closeGameModal()" style="padding: 10px 18px;">
+    <div style="display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap;">
+      <button type="button" class="btn-secondary" onclick="closeGameModal()" style="padding: 10px 18px;">
         ${t.modalCloseBtn}
       </button>
-      <a href="${launchUrl}" target="_blank" rel="noopener noreferrer" class="btn-primary-play" style="width: auto; padding: 10px 24px;">
+      <button type="button" class="btn-primary-play" onclick="launchGameWithToken('${game.id}')" style="width: auto; padding: 10px 24px;">
         ${t.modalPlayBtn}
-      </a>
+      </button>
     </div>
   `;
 
@@ -1827,13 +2060,61 @@ function setupEventListeners() {
     });
   }
 
+  // Mesa Familiar Buttons & Backdrop
+  const mesaBtn = document.getElementById('btnMesaToggle');
+  if (mesaBtn) mesaBtn.addEventListener('click', openMesaModal);
+  const heroMesaBtn = document.getElementById('btnHeroCreateMesa');
+  if (heroMesaBtn) heroMesaBtn.addEventListener('click', openMesaModal);
+  const mesaCloseBtn = document.getElementById('mesaModalCloseBtn');
+  if (mesaCloseBtn) mesaCloseBtn.addEventListener('click', closeMesaModal);
+  const mesaOverlay = document.getElementById('mesaModalOverlay');
+  if (mesaOverlay) {
+    mesaOverlay.addEventListener('click', (e) => {
+      if (e.target === mesaOverlay) closeMesaModal();
+    });
+  }
+
+  // Ambience Toggle Button
+  const ambBtn = document.getElementById('btnAmbienceToggle');
+  if (ambBtn) {
+    ambBtn.addEventListener('click', () => {
+      if (!state.audioEnabled) {
+        state.audioEnabled = true;
+        const ab = document.getElementById('btnAudioToggle');
+        const t = I18N[state.lang] || I18N.es;
+        if (ab) {
+          ab.textContent = t.soundOn;
+          ab.setAttribute('aria-pressed', 'true');
+        }
+      }
+      const isOn = audio.toggleAmbience();
+      ambBtn.textContent = isOn
+        ? (state.lang === 'es' ? '🎪 Ambiente: ON' : '🎪 Ambience: ON')
+        : (state.lang === 'es' ? '🎪 Ambiente: OFF' : '🎪 Ambience: OFF');
+      ambBtn.setAttribute('aria-pressed', String(isOn));
+      ambBtn.style.borderColor = isOn ? 'var(--accent-cyan)' : '';
+    });
+  }
+
+  // View Mode Toggle (Booth Grid vs Interactive Plaza Map)
+  const btnViewGrid = document.getElementById('btnViewGrid');
+  const btnViewMap = document.getElementById('btnViewMap');
+  if (btnViewGrid && btnViewMap) {
+    btnViewGrid.addEventListener('click', () => setViewMode('grid'));
+    btnViewMap.addEventListener('click', () => setViewMode('map'));
+  }
+
   // Category filter pills
   const pills = document.querySelectorAll('.filter-btn');
   pills.forEach(pill => {
     pill.addEventListener('click', (e) => {
-      pills.forEach(p => p.classList.remove('active'));
+      pills.forEach(p => {
+        p.classList.remove('active');
+        p.setAttribute('aria-pressed', 'false');
+      });
       const target = e.currentTarget;
       target.classList.add('active');
+      target.setAttribute('aria-pressed', 'true');
       state.activeFilter = target.getAttribute('data-filter') || 'all';
       audio.playWoodClick();
       renderBooths();
@@ -1866,8 +2147,680 @@ function setupEventListeners() {
     if (e.key === 'Escape') {
       closeGameModal();
       closePassportModal();
+      closeMesaModal();
     }
   });
+}
+
+// ==========================================================================
+// Discovery, Pregoneros, Cultural Notes & Achievements Metadata
+// ==========================================================================
+const GAME_META = {
+  canicas: {
+    players: '1–4', duration: '5–10 min',
+    difficulty: { es: 'Media', en: 'Medium' },
+    mapPos: { x: 18, y: 24 },
+    pregonero: { avatar: '🧔', name: 'Don Chema', es: '¡Calibre el resorte y tire al Gallo de Oro!', en: 'Aim the spring and shoot for the Golden Rooster!' },
+    cultural: {
+      es: 'En el centro y Bajío se juega tanto en tableros de madera con clavos de feria como en el patio de tierra («El Círculo» y «La Hoyita»). Cada estado llama distinto a las jugadas: «chiras pelas», «ahogado» o «calaca».',
+      en: 'Played across Mexico both on carnival wooden nail-boards and in dirt patios (The Circle & The Hole). Kids use distinct regional terms like "chiras pelas" depending on the state.'
+    }
+  },
+  rayuela: {
+    players: '2–4', duration: '5–10 min',
+    difficulty: { es: 'Alta', en: 'Hard' },
+    mapPos: { x: 82, y: 24 },
+    pregonero: { avatar: '🤠', name: 'El Charro', es: '¡Moneda a la raya y suerte en el barro!', en: 'Coin to the crease and steady hands in the clay!' },
+    cultural: {
+      es: 'Tradicional de pulquerías, kermeses y fiestas patronales. En el altiplano se lanza sobre cajones de barro húmedo; en Argentina y Chile existen variantes con tejos y discos metálicos llamadas «tejo».',
+      en: 'A staple of traditional kermeses and town fairs. In central Mexico coins arc into damp clay boxes, while South American cousins use heavier metal discs ("tejo").'
+    }
+  },
+  basta: {
+    players: '2–8', duration: '10–15 min',
+    difficulty: { es: 'Fácil', en: 'Easy' },
+    mapPos: { x: 14, y: 54 },
+    pregonero: { avatar: '👩‍🏫', name: 'Maestra Lupita', es: '¡Saquen su cuaderno y griten Basta!', en: 'Grab your notebook and shout Basta!' },
+    cultural: {
+      es: 'Conocido en México como «Basta», en Sudamérica como «Tutti Frutti» o «Stop», y en España como «Alto el lápiz». Una de las sobremesas más queridas en reuniones familiares.',
+      en: 'Known as "Basta" in Mexico, "Tutti Frutti" or "Stop" in South America, and "Scattergories" in English. A classic family table favorite across generations.'
+    }
+  },
+  conquian: {
+    players: '2–6', duration: '15–25 min',
+    difficulty: { es: 'Alta', en: 'Hard' },
+    mapPos: { x: 86, y: 54 },
+    pregonero: { avatar: '🎩', name: 'Don Ramiro', es: '¡Baraja española y ojo con el Obligado!', en: 'Spanish deck out—watch out for ¡Obligado!' },
+    cultural: {
+      es: 'Nacido en México en el siglo XIX (su nombre viene de «con quién»), es considerado el antepasado directo del Gin Rummy y los juegos modernos de rummy en el mundo.',
+      en: 'Originating in 19th-century Mexico (from "con quién" — with whom), Conquián is widely recognized as the direct ancestor of Gin Rummy and modern rummy games.'
+    }
+  },
+  loteria: {
+    players: '2–20', duration: '10–20 min',
+    difficulty: { es: 'Fácil', en: 'Easy' },
+    mapPos: { x: 22, y: 82 },
+    pregonero: { avatar: '📣', name: 'El Gritón', es: '¡Corre y se va corriendo con El Gallo!', en: 'Here we go! First up: The Rooster!' },
+    cultural: {
+      es: 'La versión más famosa fue ilustrada en 1887 por Clemente Jacques. En cada región cambian los pregones y las formas de ganar: cuatro esquinas, centro, «chorro» (línea) o «pozo».',
+      en: 'Popularized by the 1887 Clemente Jacques deck. Each region invents playful chants and winning patterns: four corners, center, diagonal ("chorro"), or full board ("tabla llena").'
+    }
+  },
+  pirinola: {
+    players: '2–8', duration: '5–10 min',
+    difficulty: { es: 'Fácil', en: 'Easy' },
+    mapPos: { x: 50, y: 85 },
+    pregonero: { avatar: '🧓', name: 'Abuela Rosa', es: '¡Todos ponen antes de girar el trompito!', en: 'Everyone antes up before spinning the top!' },
+    cultural: {
+      es: 'Indispensable en las posadas navideñas y tardes familiares. Las 6 caras clásicas («Pon 1», «Pon 2», «Toma 1», «Toma 2», «Todos Ponen», «Toma Todo») también aparecen en versiones de madera pintada en Oaxaca y Michoacán.',
+      en: 'A must-have at Christmas posadas and family nights. The classic 6-sided wooden top ("Put 1", "Take 2", "Everyone Puts", "Take All") is crafted in bright colors across Oaxaca and Michoacán.'
+    }
+  },
+  shoots_ladders: {
+    players: '2–6', duration: '10–20 min',
+    difficulty: { es: 'Fácil', en: 'Easy' },
+    mapPos: { x: 78, y: 82 },
+    pregonero: { avatar: '🐍', name: 'Doña Chuy', es: '¡A subir escaleras y evitar la víbora!', en: 'Climb the ladders and dodge the snakes!' },
+    cultural: {
+      es: 'Adaptación mexicana del antiguo tablero Moksha Patam. Por décadas se imprimió en la parte trasera de cuadernos escolares y almanaques familiares en todo el país.',
+      en: 'A beloved Mexican edition of the ancient Moksha Patam board. For generations it was printed on the back of school notebooks and family calendars.'
+    }
+  },
+  oca: {
+    players: '2–6', duration: '15–25 min',
+    difficulty: { es: 'Media', en: 'Medium' },
+    mapPos: { x: 50, y: 16 },
+    pregonero: { avatar: '🪿', name: 'Tío Beto', es: '¡De oca a oca y tiro porque me toca!', en: 'From goose to goose, roll again!' },
+    cultural: {
+      es: 'Con raíces en el siglo XVI europeo, en México se juega con la célebre rima «De oca a oca y tiro porque me toca» y ha sido un clásico de mesa junto a la Lotería.',
+      en: 'Tracing back to 16th-century Europe, it became a Mexican household staple complete with the joyful rhyme "De oca a oca y tiro porque me toca."'
+    }
+  }
+};
+
+const ACHIEVEMENTS_META = [
+  { id: 'first_play', icon: '🎯', es: 'Primer Tiro', en: 'First Play', desc_es: 'Juega tu primera partida', desc_en: 'Play your first match' },
+  { id: 'explorer_3', icon: '🧭', es: 'Explorador', en: 'Explorer', desc_es: 'Prueba 3 juegos distintos', desc_en: 'Try 3 different booths' },
+  { id: 'explorer_all', icon: '👑', es: 'Rey de la Feria', en: 'Fair Monarch', desc_es: 'Juega los 8 puestos', desc_en: 'Play all 8 booths' },
+  { id: 'first_prize', icon: '🎁', es: 'Primer Premio', en: 'First Prize', desc_es: 'Canjea un premio', desc_en: 'Redeem your first prize' },
+  { id: 'collector_3', icon: '🏆', es: 'Coleccionista', en: 'Collector', desc_es: 'Colecciona 3 premios distintos', desc_en: 'Collect 3 different prizes' },
+  { id: 'high_roller', icon: '🪙', es: 'Marchante Rico', en: 'Big Winner', desc_es: 'Acumula 500 monedas', desc_en: 'Earn 500 total coins' },
+  { id: 'family_night', icon: '👨‍👩‍👧‍👦', es: 'Noche Familiar', en: 'Family Night', desc_es: 'Crea o únete a una Mesa Familiar', desc_en: 'Create or join a Family Table' }
+];
+
+const CHALLENGES_META = {
+  daily_play_1: { es: 'Juega 1 partida hoy', en: 'Play 1 match today' },
+  daily_mini_2: { es: 'Tira 2 canicas en el Puesto de la Suerte', en: 'Drop 2 marbles in the Lucky Booth' },
+  weekly_variety_3: { es: 'Explora 3 juegos distintos', en: 'Explore 3 different booths' },
+  weekly_loteria_3: { es: '¡Semana de la Lotería! Juega 3 partidas', en: 'Loteria Week! Play 3 matches' }
+};
+
+function showFeriaToast(message) {
+  const container = document.getElementById('feriaToastContainer');
+  if (!container) return;
+  const el = document.createElement('div');
+  el.className = 'feria-toast';
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4800);
+}
+
+function triggerCelebration(label) {
+  const layer = document.getElementById('celebrationLayer');
+  if (!layer) return;
+  const items = ['🎉', '✨', '🎊', '⭐', '🎫', '🪙'];
+  for (let i = 0; i < 14; i++) {
+    const p = document.createElement('span');
+    p.className = 'confetti-piece';
+    p.textContent = i === 0 && label ? label : items[i % items.length];
+    const angle = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.4;
+    const dist = 80 + Math.random() * 140;
+    p.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+    p.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist - 40)}px`);
+    p.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 320)}deg`);
+    layer.appendChild(p);
+    setTimeout(() => p.remove(), 1200);
+  }
+}
+
+function setViewMode(mode) {
+  state.viewMode = mode;
+  const grid = document.getElementById('boothsGrid');
+  const map = document.getElementById('feriaMapView');
+  const btnGrid = document.getElementById('btnViewGrid');
+  const btnMap = document.getElementById('btnViewMap');
+  if (grid) grid.hidden = mode === 'map';
+  if (map) map.hidden = mode !== 'map';
+  if (btnGrid) {
+    btnGrid.classList.toggle('active', mode === 'grid');
+    btnGrid.setAttribute('aria-pressed', String(mode === 'grid'));
+  }
+  if (btnMap) {
+    btnMap.classList.toggle('active', mode === 'map');
+    btnMap.setAttribute('aria-pressed', String(mode === 'map'));
+  }
+  audio.playWoodClick();
+}
+
+function renderFeriaMap(games) {
+  const container = document.getElementById('feriaMapView');
+  if (!container) return;
+  const list = games || GAMES_DATA;
+  const kioscoLabel = state.lang === 'es' ? 'KIOSCO\nCENTRAL' : 'CENTRAL\nPLAZA';
+  container.innerHTML = `
+    <div class="feria-plaza-map">
+      <button type="button" class="plaza-kiosco" onclick="openMesaModal()" aria-label="${state.lang === 'es' ? 'Abrir Mesa Familiar en el kiosco central' : 'Open Family Table at central kiosk'}">
+        <span style="font-size:28px;" aria-hidden="true">🎪</span>
+        <span>${kioscoLabel.replace('\n', '<br/>')}</span>
+      </button>
+      ${list.map(game => {
+        const d = game[state.lang] || game.es;
+        const meta = GAME_META[game.id] || { mapPos: { x: 50, y: 50 }, pregonero: { avatar: '🎪', name: '' } };
+        const pos = meta.mapPos || { x: 50, y: 50 };
+        const op = meta.pregonero || {};
+        return `
+          <button type="button" class="map-booth-pin" style="left:${pos.x}%; top:${pos.y}%;" onclick="openGameModal('${game.id}')" aria-label="${escapeHtml(d.title + ' — ' + (op.name || ''))}">
+            <span class="map-booth-pin-icon" aria-hidden="true">${game.icon}</span>
+            <span class="map-booth-pin-title">${escapeHtml(d.title.replace(' Online', '').replace(' 3D', ''))}</span>
+            <span class="map-booth-pin-op">${op.avatar || ''} ${escapeHtml(op.name || '')}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderDiscoveryStrip() {
+  const featuredEl = document.getElementById('featuredGameCard');
+  if (featuredEl) {
+    const dayIndex = Math.floor(Date.now() / 86400000) % GAMES_DATA.length;
+    const game = GAMES_DATA[dayIndex];
+    const d = game[state.lang] || game.es;
+    const meta = GAME_META[game.id] || {};
+    featuredEl.innerHTML = `
+      <div class="featured-game-info">
+        <div class="featured-game-icon" aria-hidden="true">${game.icon}</div>
+        <div>
+          <span class="featured-badge">${state.lang === 'es' ? '🌟 Juego del Día' : '🌟 Featured Today'}</span>
+          <h3 style="font-family:var(--font-display); font-size:20px; color:var(--accent-gold);">${escapeHtml(d.title)}</h3>
+          <div style="font-size:13px; color:var(--text-muted);">${escapeHtml(d.subtitle)} · ${meta.players || '2–6'} · ${meta.duration || '10 min'}</div>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn-secondary" onclick="openGameModal('${game.id}')">${state.lang === 'es' ? 'Reglas' : 'Rules'}</button>
+        <button type="button" class="btn-primary-play" style="width:auto; padding:10px 18px;" onclick="launchGameWithToken('${game.id}')">${state.lang === 'es' ? '¡Jugar!' : 'Play!'}</button>
+      </div>
+    `;
+  }
+
+  const recentEl = document.getElementById('recentlyPlayedStrip');
+  if (recentEl) {
+    const valid = state.recentGames.map(id => GAMES_DATA.find(g => g.id === id)).filter(Boolean);
+    if (valid.length === 0) {
+      recentEl.hidden = true;
+    } else {
+      recentEl.hidden = false;
+      recentEl.innerHTML = `
+        <span style="font-weight:800;">${state.lang === 'es' ? 'Jugados recientemente:' : 'Recently played:'}</span>
+        ${valid.map(g => {
+          const d = g[state.lang] || g.es;
+          return `<button type="button" class="recent-chip" onclick="launchGameWithToken('${g.id}')"><span aria-hidden="true">${g.icon}</span> ${escapeHtml(d.title)}</button>`;
+        }).join('')}
+      `;
+    }
+  }
+}
+
+async function fetchPassportProgress() {
+  if (!state.passport || !state.passport.id) return;
+  try {
+    const res = await fetch(`/api/passport/${encodeURIComponent(state.passport.id)}/progress`);
+    if (res.ok) {
+      state.progress = await res.json();
+      renderSeasonalAndChallenges();
+    }
+  } catch (_) {}
+}
+
+function renderSeasonalAndChallenges() {
+  const banner = document.getElementById('seasonalBanner');
+  const grid = document.getElementById('challengesGrid');
+  const fallbackEvent = {
+    icon: new Date().getMonth() === 11 ? '🎄' : '🎡',
+    title_es: new Date().getMonth() === 11 ? 'Feria Navideña y Posadas' : 'Gran Feria de Pueblo',
+    title_en: new Date().getMonth() === 11 ? 'Christmas Fair & Posadas' : 'Grand Town Fair',
+    desc_es: 'Reúne a tu familia desde cualquier país para jugar los clásicos de México.',
+    desc_en: 'Gather your family across borders to play classic Mexican games.'
+  };
+  const ev = (state.progress && state.progress.seasonal_event) || fallbackEvent;
+
+  if (banner) {
+    banner.innerHTML = `
+      <div class="seasonal-banner-icon" aria-hidden="true">${ev.icon || '🎪'}</div>
+      <div>
+        <div class="seasonal-banner-title">${escapeHtml(state.lang === 'es' ? ev.title_es : ev.title_en)}</div>
+        <div class="seasonal-banner-desc">${escapeHtml(state.lang === 'es' ? ev.desc_es : ev.desc_en)}</div>
+      </div>
+    `;
+  }
+
+  if (grid) {
+    const list = (state.progress && state.progress.challenges) || [
+      { id: 'daily_play_1', period: 'daily', target: 1, current: 0, coins: 20, tickets: 2, claimed: false, can_claim: false },
+      { id: 'daily_mini_2', period: 'daily', target: 2, current: 0, coins: 15, tickets: 2, claimed: false, can_claim: false },
+      { id: 'weekly_variety_3', period: 'weekly', target: 3, current: 0, coins: 60, tickets: 6, claimed: false, can_claim: false },
+      { id: 'weekly_loteria_3', period: 'weekly', target: 3, current: 0, coins: 50, tickets: 5, claimed: false, can_claim: false }
+    ];
+    grid.innerHTML = list.map(ch => {
+      const labelObj = CHALLENGES_META[ch.id] || { es: ch.id, en: ch.id };
+      const pct = Math.min(100, Math.round((ch.current / Math.max(1, ch.target)) * 100));
+      const periodLabel = ch.period === 'daily'
+        ? (state.lang === 'es' ? 'Diario' : 'Daily')
+        : (state.lang === 'es' ? 'Semanal' : 'Weekly');
+      const btnText = ch.claimed
+        ? (state.lang === 'es' ? '✓ Cobrado' : '✓ Claimed')
+        : (ch.can_claim ? (state.lang === 'es' ? 'Reclamar' : 'Claim') : `${ch.current}/${ch.target}`);
+      return `
+        <div class="challenge-card">
+          <div class="challenge-top">
+            <span class="challenge-period-badge">${periodLabel}</span>
+            <span style="font-size:11px; color:var(--accent-gold); font-weight:800;">🪙 ${ch.coins} · 🎫 ${ch.tickets}</span>
+          </div>
+          <div class="challenge-title">${escapeHtml(labelObj[state.lang] || labelObj.es)}</div>
+          <div class="challenge-progress-bar" role="progressbar" aria-valuenow="${ch.current}" aria-valuemin="0" aria-valuemax="${ch.target}">
+            <div class="challenge-progress-fill" style="width:${pct}%"></div>
+          </div>
+          <div class="challenge-footer">
+            <span>${ch.current}/${ch.target}</span>
+            <button type="button" class="btn-claim-challenge" ${ch.can_claim ? '' : 'disabled'} onclick="claimChallenge('${ch.id}')">${btnText}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+}
+
+async function claimChallenge(challengeId) {
+  if (!state.passport || !state.passport.id) return;
+  try {
+    const res = await fetch('/api/challenges/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passport_id: state.passport.id, challenge_id: challengeId })
+    });
+    if (res.ok) {
+      const updated = await res.json();
+      state.passport = updated;
+      savePassportLocally(updated);
+      updatePassportDisplay();
+      audio.playFanfare();
+      triggerCelebration('🎁');
+      showFeriaToast(state.lang === 'es' ? '🎉 ¡Reto completado! Premio acreditado.' : '🎉 Challenge complete! Reward credited.');
+      fetchPassportProgress();
+    }
+  } catch (_) {}
+}
+
+// Lightweight inline SVG matrix badge for Mesa QR sharing (no external CDN)
+function generateMiniQrSvg(text) {
+  // Deterministic crisp visual scannable-style matrix code SVG with finder patterns
+  const size = 21;
+  const cells = Array.from({ length: size }, () => Array(size).fill(false));
+  const drawFinder = (r0, c0) => {
+    for (let r = 0; r < 7; r++) {
+      for (let c = 0; c < 7; c++) {
+        const isEdge = r === 0 || r === 6 || c === 0 || c === 6;
+        const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        cells[r0 + r][c0 + c] = isEdge || isCenter;
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const inFinder = (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
+      if (inFinder) continue;
+      hash = Math.imul(hash ^ (r * 31 + c * 17), 16777619);
+      cells[r][c] = ((hash >>> 3) & 1) === 1;
+    }
+  }
+  let rects = '';
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (cells[r][c]) rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`;
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="84" height="84" role="img" aria-label="Código visual de la mesa">${rects}</svg>`;
+}
+
+// ==========================================================================
+// Mesa Familiar (Private Family Room & Cross-Game Handoff)
+// ==========================================================================
+function checkMesaDeepLink() {
+  const params = new URLSearchParams(window.location.search);
+  const code = (params.get('mesa') || '').trim().toUpperCase();
+  if (code) {
+    setTimeout(() => {
+      joinMesaByCode(code, true);
+    }, 350);
+  }
+}
+
+function openMesaModal() {
+  audio.playWoodClick();
+  const overlay = document.getElementById('mesaModalOverlay');
+  if (!overlay) return;
+  renderMesaModal();
+  overlay.classList.add('active');
+}
+
+function closeMesaModal() {
+  const overlay = document.getElementById('mesaModalOverlay');
+  if (overlay) overlay.classList.remove('active');
+}
+
+async function refreshCurrentMesa() {
+  if (!state.currentMesa || !state.currentMesa.code) return;
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(state.currentMesa.code)}`);
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      const overlay = document.getElementById('mesaModalOverlay');
+      if (overlay && overlay.classList.contains('active')) {
+        renderMesaModal();
+      }
+    }
+  } catch (_) {}
+}
+
+async function createFamilyMesa() {
+  const nameInput = document.getElementById('mesaNameInput');
+  const nickInput = document.getElementById('mesaGuestNickInput');
+  const mesaName = (nameInput ? nameInput.value.trim() : '') || (state.lang === 'es' ? 'Mesa Familiar' : 'Family Table');
+  const newNick = nickInput ? nickInput.value.trim() : '';
+
+  if (newNick && state.passport) {
+    state.passport.nickname = newNick;
+    savePassportLocally(state.passport);
+    updatePassportDisplay();
+    try {
+      await fetch('/api/passport/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: state.passport.id, nickname: newNick, avatar: state.passport.avatar })
+      });
+    } catch (_) {}
+  }
+
+  if (!state.passport) return;
+  try {
+    const res = await fetch('/api/mesa/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: mesaName,
+        passport_id: state.passport.id,
+        nickname: state.passport.nickname,
+        avatar: state.passport.avatar
+      })
+    });
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      saveMesaLocally(state.currentMesa);
+      audio.playFanfare();
+      triggerCelebration('👨‍👩‍👧‍👦');
+      renderMesaModal();
+      fetchPassportProgress();
+    }
+  } catch (_) {
+    showFeriaToast(state.lang === 'es' ? 'No se pudo crear la mesa en este momento.' : 'Could not create the family table right now.');
+  }
+}
+
+async function joinMesaByCode(explicitCode, openAfter) {
+  const codeInput = document.getElementById('mesaJoinCodeInput');
+  const nickInput = document.getElementById('mesaGuestNickInput');
+  const code = (explicitCode || (codeInput ? codeInput.value : '')).trim().toUpperCase();
+  if (!code) return;
+
+  const newNick = nickInput ? nickInput.value.trim() : '';
+  if (newNick && state.passport) {
+    state.passport.nickname = newNick;
+    savePassportLocally(state.passport);
+    updatePassportDisplay();
+    try {
+      await fetch('/api/passport/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: state.passport.id, nickname: newNick, avatar: state.passport.avatar })
+      });
+    } catch (_) {}
+  }
+
+  const p = state.passport || { id: 'guest_' + Math.random().toString(36).slice(2, 10), nickname: 'Invitado', avatar: '🤼' };
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(code)}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passport_id: p.id, nickname: p.nickname, avatar: p.avatar })
+    });
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      saveMesaLocally(state.currentMesa);
+      if (openAfter) openMesaModal();
+      else renderMesaModal();
+      fetchPassportProgress();
+    } else if (!openAfter) {
+      showFeriaToast(state.lang === 'es' ? 'No encontramos esa Mesa Familiar.' : 'Family Table not found.');
+    }
+  } catch (_) {}
+}
+
+async function voteMesaGame(gameId) {
+  if (!state.currentMesa || !state.passport) return;
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(state.currentMesa.code)}/vote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passport_id: state.passport.id, game_id: gameId })
+    });
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      audio.playWoodClick();
+      renderMesaModal();
+    }
+  } catch (_) {}
+}
+
+async function toggleMesaFavorite(gameId) {
+  if (!state.currentMesa) return;
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(state.currentMesa.code)}/favorites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game_id: gameId })
+    });
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      audio.playWoodClick();
+      renderMesaModal();
+    }
+  } catch (_) {}
+}
+
+async function launchMesaGame(gameId) {
+  if (!state.currentMesa) return;
+  const roomInput = document.getElementById('mesaRoomCodeInput');
+  const roomCode = roomInput ? roomInput.value.trim() : '';
+  try {
+    const res = await fetch(`/api/mesa/${encodeURIComponent(state.currentMesa.code)}/launch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game_id: gameId, room_code: roomCode || null, room_url: null })
+    });
+    if (res.ok) {
+      state.currentMesa = await res.json();
+      renderMesaModal();
+    }
+  } catch (_) {}
+  launchGameWithToken(gameId, { mesaCode: state.currentMesa.code, roomCode });
+}
+
+function copyMesaLink() {
+  if (!state.currentMesa) return;
+  const link = `${window.location.origin}${window.location.pathname}?mesa=${encodeURIComponent(state.currentMesa.code)}`;
+  navigator.clipboard.writeText(link).then(() => {
+    showFeriaToast(state.lang === 'es' ? '✓ ¡Link de la Mesa copiado!' : '✓ Family Table link copied!');
+  }).catch(() => {});
+}
+
+function renderMesaModal() {
+  const content = document.getElementById('mesaModalContent');
+  if (!content) return;
+  const isEs = state.lang === 'es';
+  const saved = getSavedMesas();
+
+  if (!state.currentMesa) {
+    content.innerHTML = `
+      <h2 style="font-family:var(--font-display); font-size:24px; color:var(--accent-gold); margin-bottom:4px;">
+        ${isEs ? '👨‍👩‍👧‍👦 Mesa Familiar' : '👨‍👩‍👧‍👦 Family Table'}
+      </h2>
+      <p style="font-size:13px; color:var(--text-muted); margin-bottom:18px;">
+        ${isEs
+          ? 'Un solo link para toda la noche: entra solo con tu nombre, voten el siguiente juego y lleven el marcador familiar.'
+          : 'One link for the whole night: join with just your name, vote the next game, and keep the family scoreboard.'}
+      </p>
+
+      <div style="background:var(--bg-elevated); border:1px solid var(--border-card); border-radius:14px; padding:14px; margin-bottom:14px;">
+        <label for="mesaGuestNickInput" style="display:block; font-size:12px; font-weight:800; margin-bottom:6px;">
+          ${isEs ? 'Tu nombre o apodo (sin registro):' : 'Your name or nickname (no sign-up):'}
+        </label>
+        <input id="mesaGuestNickInput" type="text" class="passport-form-input" style="margin-bottom:10px;" maxlength="24" value="${escapeHtml((state.passport && state.passport.nickname) || '')}" />
+
+        <label for="mesaNameInput" style="display:block; font-size:12px; font-weight:800; margin-bottom:6px;">
+          ${isEs ? 'Nombre de tu Mesa:' : 'Family Table Name:'}
+        </label>
+        <input id="mesaNameInput" type="text" class="passport-form-input" style="margin-bottom:10px;" maxlength="40" placeholder="${isEs ? 'Ej. Posada Familia García' : 'e.g. Garcia Family Night'}" />
+        <button type="button" class="btn-primary-play" onclick="createFamilyMesa()">
+          ${isEs ? '🎪 Crear Nueva Mesa Familiar' : '🎪 Create New Family Table'}
+        </button>
+      </div>
+
+      <div style="background:var(--bg-elevated); border:1px solid var(--border-card); border-radius:14px; padding:14px;">
+        <label for="mesaJoinCodeInput" style="display:block; font-size:12px; font-weight:800; margin-bottom:6px;">
+          ${isEs ? '¿Tienes un código de Mesa?' : 'Have a Table code?'}
+        </label>
+        <div style="display:flex; gap:8px;">
+          <input id="mesaJoinCodeInput" type="text" class="passport-form-input" style="margin-bottom:0; text-transform:uppercase; letter-spacing:2px;" maxlength="8" placeholder="ROSA42" />
+          <button type="button" class="btn-secondary" onclick="joinMesaByCode()" style="white-space:nowrap;">
+            ${isEs ? 'Entrar' : 'Join'}
+          </button>
+        </div>
+        ${saved.length > 0 ? `
+          <div style="margin-top:12px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:11px; color:var(--text-muted);">
+            <span>${isEs ? 'Recientes:' : 'Recent:'}</span>
+            ${saved.map(m => `<button type="button" class="recent-chip" onclick="joinMesaByCode('${escapeHtml(m.code)}')">${escapeHtml(m.name)} (${escapeHtml(m.code)})</button>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+    return;
+  }
+
+  const m = state.currentMesa;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?mesa=${encodeURIComponent(m.code)}`;
+  const waText = encodeURIComponent(
+    isEs
+      ? `¡Vénganse a jugar en La Feria! Únanse a nuestra Mesa Familiar "${m.name}" aquí: ${shareUrl}`
+      : `Come play at La Feria! Join our Family Table "${m.name}" here: ${shareUrl}`
+  );
+  const activeGame = m.active_game_id ? GAMES_DATA.find(g => g.id === m.active_game_id) : null;
+
+  content.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+      <div>
+        <h2 style="font-family:var(--font-display); font-size:22px; color:var(--accent-gold);">${escapeHtml(m.name)}</h2>
+        <div style="font-size:12px; color:var(--text-muted);">${isEs ? 'Noche de Juegos en Familia' : 'Family Game Night'}</div>
+      </div>
+      <button type="button" class="btn-secondary" onclick="state.currentMesa=null; renderMesaModal();" style="padding:6px 10px; font-size:11px;">
+        ${isEs ? 'Cambiar Mesa' : 'Switch Table'}
+      </button>
+    </div>
+
+    <div class="mesa-code-banner">
+      <div>
+        <div style="font-size:11px; color:var(--text-muted); font-weight:800; text-transform:uppercase;">${isEs ? 'Código de Mesa' : 'Table Code'}</div>
+        <div class="mesa-code-big">${escapeHtml(m.code)}</div>
+        <div class="mesa-share-actions">
+          <button type="button" class="mesa-mini-btn" onclick="copyMesaLink()">📋 ${isEs ? 'Copiar Link' : 'Copy Link'}</button>
+          <a class="mesa-mini-btn" href="https://wa.me/?text=${waText}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">💬 WhatsApp</a>
+        </div>
+      </div>
+      <div class="mesa-qr-box">${generateMiniQrSvg(shareUrl)}</div>
+    </div>
+
+    ${activeGame ? `
+      <div class="mesa-launch-banner">
+        <div>
+          <div style="font-size:11px; font-weight:900; color:var(--accent-green); text-transform:uppercase;">${isEs ? '🎮 Partida Activa' : '🎮 Active Match'}</div>
+          <div style="font-weight:800; font-size:15px;">${activeGame.icon} ${escapeHtml((activeGame[state.lang] || activeGame.es).title)}${m.active_room_code ? ` · ${isEs ? 'Sala' : 'Room'} ${escapeHtml(m.active_room_code)}` : ''}</div>
+        </div>
+        <button type="button" class="btn-primary-play" style="width:auto; padding:8px 16px;" onclick="launchGameWithToken('${activeGame.id}', { mesaCode: '${escapeHtml(m.code)}', roomCode: '${escapeHtml(m.active_room_code || '')}' })">
+          ${isEs ? '¡Entrar Ahora!' : 'Join Now!'}
+        </button>
+      </div>
+    ` : ''}
+
+    <div style="margin-bottom:14px;">
+      <div style="font-size:13px; font-weight:800; color:var(--accent-gold); margin-bottom:6px;">
+        ${isEs ? '🏆 Marcador de la Noche' : '🏆 Tonight\'s Scoreboard'} (${m.members.length})
+      </div>
+      <div class="mesa-members-list">
+        ${m.members.map((mem, idx) => `
+          <div class="mesa-member-row">
+            <span><strong>${idx + 1}.</strong> <span aria-hidden="true">${escapeHtml(mem.avatar)}</span> ${escapeHtml(mem.nickname)}</span>
+            <span style="color:var(--accent-gold); font-weight:800;">${mem.points} pts · ${mem.wins} ${isEs ? 'vict.' : 'wins'}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+        <div style="font-size:13px; font-weight:800; color:var(--accent-cyan);">
+          ${isEs ? '🗳️ ¿A qué jugamos ahora?' : '🗳️ What should we play next?'}
+        </div>
+        <input id="mesaRoomCodeInput" type="text" class="passport-form-input" style="margin-bottom:0; max-width:170px; padding:6px 10px; font-size:12px;" placeholder="${isEs ? 'Código sala (opcional)' : 'Room code (optional)'}" />
+      </div>
+      <div class="mesa-vote-grid">
+        ${GAMES_DATA.map(g => {
+          const votes = (m.votes && m.votes[g.id]) || 0;
+          const isFav = Array.isArray(m.favorite_games) && m.favorite_games.includes(g.id);
+          const title = (g[state.lang] || g.es).title.replace(' Online', '').replace(' 3D', '');
+          return `
+            <div class="mesa-vote-card">
+              <div style="font-size:22px;" aria-hidden="true">${g.icon}</div>
+              <div style="font-size:11px; font-weight:800;">${escapeHtml(title)}</div>
+              <div class="mesa-vote-card-actions">
+                <button type="button" class="mesa-mini-btn" onclick="voteMesaGame('${g.id}')" title="${isEs ? 'Votar' : 'Vote'}">👍 ${votes}</button>
+                <button type="button" class="mesa-mini-btn ${isFav ? 'fav-active' : ''}" onclick="toggleMesaFavorite('${g.id}')" aria-label="${isEs ? 'Favorito' : 'Favorite'}">${isFav ? '★' : '☆'}</button>
+              </div>
+              <button type="button" class="btn-claim-challenge" style="width:100%;" onclick="launchMesaGame('${g.id}')">
+                ${isEs ? 'Abrir' : 'Play'}
+              </button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
 }
 
 // Global hooks for inline handlers
@@ -1875,6 +2828,17 @@ window.openGameModal = openGameModal;
 window.closeGameModal = closeGameModal;
 window.openPassportModal = openPassportModal;
 window.closePassportModal = closePassportModal;
+window.openMesaModal = openMesaModal;
+window.closeMesaModal = closeMesaModal;
+window.createFamilyMesa = createFamilyMesa;
+window.joinMesaByCode = joinMesaByCode;
+window.voteMesaGame = voteMesaGame;
+window.toggleMesaFavorite = toggleMesaFavorite;
+window.launchMesaGame = launchMesaGame;
+window.copyMesaLink = copyMesaLink;
+window.renderMesaModal = renderMesaModal;
+window.claimChallenge = claimChallenge;
+window.launchGameWithToken = launchGameWithToken;
 window.selectAvatarOption = selectAvatarOption;
 window.savePassportProfile = savePassportProfile;
 window.setPassportPin = setPassportPin;
