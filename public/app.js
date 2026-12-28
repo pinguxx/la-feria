@@ -2636,45 +2636,6 @@ async function claimChallenge(challengeId) {
   } catch (_) {}
 }
 
-// Lightweight inline SVG matrix badge for Mesa QR sharing (no external CDN)
-function generateMiniQrSvg(text) {
-  // Deterministic crisp visual scannable-style matrix code SVG with finder patterns
-  const size = 21;
-  const cells = Array.from({ length: size }, () => Array(size).fill(false));
-  const drawFinder = (r0, c0) => {
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 7; c++) {
-        const isEdge = r === 0 || r === 6 || c === 0 || c === 6;
-        const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-        cells[r0 + r][c0 + c] = isEdge || isCenter;
-      }
-    }
-  };
-  drawFinder(0, 0);
-  drawFinder(0, size - 7);
-  drawFinder(size - 7, 0);
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      const inFinder = (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8);
-      if (inFinder) continue;
-      hash = Math.imul(hash ^ (r * 31 + c * 17), 16777619);
-      cells[r][c] = ((hash >>> 3) & 1) === 1;
-    }
-  }
-  let rects = '';
-  for (let r = 0; r < size; r++) {
-    for (let c = 0; c < size; c++) {
-      if (cells[r][c]) rects += `<rect x="${c}" y="${r}" width="1" height="1" fill="#0f172a"/>`;
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="84" height="84" role="img" aria-label="Código visual de la mesa">${rects}</svg>`;
-}
-
 // ==========================================================================
 // Mesa Familiar (Private Family Room & Cross-Game Handoff)
 // ==========================================================================
@@ -3092,7 +3053,7 @@ function renderMesaModal() {
           <a class="mesa-mini-btn" href="https://wa.me/?text=${waText}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">💬 WhatsApp</a>
         </div>
       </div>
-      <div class="mesa-qr-box">${generateMiniQrSvg(shareUrl)}</div>
+      <div class="mesa-qr-box" id="mesaQrContainer" aria-label="Código QR de la mesa"></div>
     </div>
 
     ${hasPublishedRoom ? `
@@ -3185,6 +3146,19 @@ function renderMesaModal() {
       ` : ''}
     </div>
   `;
+
+  const qrEl = document.getElementById('mesaQrContainer');
+  if (qrEl && typeof window.QRCode === 'function') {
+    qrEl.innerHTML = '';
+    new window.QRCode(qrEl, {
+      text: shareUrl,
+      width: 120,
+      height: 120,
+      colorDark: '#0f172a',
+      colorLight: '#ffffff',
+      correctLevel: window.QRCode.CorrectLevel.M
+    });
+  }
 }
 
 // Global hooks for inline handlers

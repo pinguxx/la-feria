@@ -6,12 +6,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let index_content = fs::read_to_string("public/index.html")?;
     let styles_content = fs::read_to_string("public/styles.css")?;
+    let qr_content = fs::read_to_string("public/qrcode.min.js")?;
     let app_content = fs::read_to_string("public/app.js")?;
 
     let inlined = index_content
         .replace(
             "<link rel=\"stylesheet\" href=\"styles.css\" />",
             &format!("<style>\n{}\n</style>", styles_content),
+        )
+        .replace(
+            "<script src=\"qrcode.min.js\"></script>",
+            &format!("<script>\n{}\n</script>", qr_content),
         )
         .replace(
             "<script src=\"app.js\"></script>",
