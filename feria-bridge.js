@@ -16,18 +16,34 @@
   
   // 1. Extraer parámetros de URL
   const urlParams = new URLSearchParams(window.location.search);
+  const launchToken = urlParams.get('token') || '';
   const passId = urlParams.get('pass') || '';
+  const mesaCode = (urlParams.get('mesa') || '').trim().toUpperCase();
+  const roomCode = (urlParams.get('room') || '').trim();
+  const lang = (urlParams.get('lang') || 'es').toLowerCase() === 'en' ? 'en' : 'es';
   const playerName = urlParams.get('player') || urlParams.get('name') || urlParams.get('nickname') || urlParams.get('nick') || '';
   const playerAvatar = urlParams.get('avatar') || '🤼';
   const hubUrl = urlParams.get('hub') || DEFAULT_HUB_URL;
   const isFromFeria = Boolean(
-    urlParams.get('hub') || 
-    urlParams.get('pass') || 
-    urlParams.get('feria') || 
-    urlParams.get('player') || 
-    urlParams.get('name') || 
+    launchToken ||
+    mesaCode ||
+    urlParams.get('hub') ||
+    urlParams.get('pass') ||
+    urlParams.get('feria') ||
+    urlParams.get('player') ||
+    urlParams.get('name') ||
     urlParams.get('nickname')
   );
+
+  // Limpiar credenciales/tokens de la URL para que no queden en historial o capturas
+  if ((launchToken || passId) && window.history && typeof window.history.replaceState === 'function') {
+    try {
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete('token');
+      cleaned.searchParams.delete('pass');
+      window.history.replaceState({}, document.title, cleaned.pathname + cleaned.search + cleaned.hash);
+    } catch (_) {}
+  }
 
   // 2. Helper de escape HTML
   function escapeHtml(str) {
@@ -42,7 +58,11 @@
 
   // 3. Exponer API global
   window.FeriaBridge = {
+    launchToken: launchToken,
     passId: passId,
+    mesaCode: mesaCode,
+    roomCode: roomCode,
+    lang: lang,
     playerName: playerName,
     playerAvatar: playerAvatar,
     hubUrl: hubUrl,
@@ -52,16 +72,23 @@
      * Reporta una victoria o monedas ganadas de vuelta a La Feria
      */
     reportWin: async function(options) {
-      if (!passId || !hubUrl) return false;
+      if ((!launchToken && !passId) || !hubUrl) return false;
       const opts = options || {};
       const payload = {
-        passport_id: passId,
         game_id: opts.gameId || window.location.pathname.replace(/^\/|\/$/g, '') || 'juego_satelite',
         coins: opts.coins || 50,
         tickets: opts.tickets || 2,
         score: opts.score || 0,
-        note: opts.note || 'Victoria en partida'
+        note: opts.note || (lang === 'en' ? 'Match victory' : 'Victoria en partida')
       };
+      if (launchToken) {
+        payload.launch_token = launchToken;
+      } else if (passId) {
+        payload.passport_id = passId;
+      }
+      if (mesaCode) {
+        payload.mesa_code = mesaCode;
+      }
 
       try {
         const targetUrl = `${hubUrl.replace(/\/$/, '')}/api/rewards/award`;
@@ -184,18 +211,42 @@
     if (!link) {
       link = document.createElement('a');
       link.id = 'feria-bridge-widget';
-      link.href = hubUrl;
+      let targetHref = hubUrl;
+      if (mesaCode) {
+        try {
+          const u = new URL(hubUrl);
+          u.searchParams.set('mesa', mesaCode);
+          targetHref = u.toString();
+        } catch (_) {
+          targetHref = `${hubUrl.replace(/\/$/, '')}/?mesa=${encodeURIComponent(mesaCode)}`;
+        }
+      }
+      link.href = targetHref;
       link.setAttribute('rel', 'noopener noreferrer');
 
-      if (isFromFeria) {
-        link.title = 'Volver al portal principal de La Feria';
+      if (mesaCode) {
+        const label = lang === 'en' ? `Back to Family Table (${mesaCode})` : `Volver a la Mesa (${mesaCode})`;
+        link.title = lang === 'en' ? 'Return to your family table in La Feria' : 'Volver a tu Mesa Familiar en La Feria';
+        link.setAttribute('aria-label', label);
+        link.innerHTML = `
+          <span class="feria-bridge-icon" aria-hidden="true">👨‍👩‍👧‍👦</span>
+          <span class="feria-bridge-label">${escapeHtml(label)}</span>
+          ${playerName ? `<span class="feria-bridge-player-pill">${escapeHtml(playerAvatar)} ${escapeHtml(playerName)}</span>` : ''}
+        `;
+      } else if (isFromFeria) {
+        const label = lang === 'en' ? 'Back to La Feria' : 'Volver a la Feria';
+        link.title = lang === 'en' ? 'Return to the La Feria hub' : 'Volver al portal principal de La Feria';
+        link.setAttribute('aria-label', label);
         link.innerHTML = `
           <span class="feria-bridge-icon" aria-hidden="true">🎪</span>
-          <span class="feria-bridge-label">Volver a la Feria</span>
+          <span class="feria-bridge-label">${label}</span>
           ${playerName ? `<span class="feria-bridge-player-pill">${escapeHtml(playerAvatar)} ${escapeHtml(playerName)}</span>` : ''}
         `;
       } else {
-        link.title = 'Explorar la colección completa de Juegos Tradicionales Mexicanos en La Feria';
+        link.title = lang === 'en'
+          ? 'Explore traditional Mexican games at La Feria'
+          : 'Explorar la colección completa de Juegos Tradicionales Mexicanos en La Feria';
+        link.setAttribute('aria-label', 'La Feria');
         link.innerHTML = `
           <span class="feria-bridge-icon" aria-hidden="true">🎪</span>
           <span class="feria-bridge-label">La Feria</span>
@@ -393,6 +444,23 @@
           }
         }
       } catch (_) {}
+    }
+
+    // Auto-llenar código de sala si viene desde una Mesa Familiar
+    if (roomCode) {
+      const roomSelectors = ['#room-code', '#join-room-code', '#roomCode', 'input[name="room"]', 'input[name="roomCode"]', 'input[name="room_code"]'];
+      roomSelectors.forEach(sel => {
+        try {
+          document.querySelectorAll(sel).forEach(el => {
+            if (el && !el.value) {
+              el.value = roomCode;
+              el.setAttribute('value', roomCode);
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          });
+        } catch (_) {}
+      });
     }
   }
 

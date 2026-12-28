@@ -1711,3 +1711,667 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+/* ========================================================================== */
+/* Accessibility, Focus States & Reduced Motion                               */
+/* ========================================================================== */
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 16px;
+  background: var(--accent-gold);
+  color: #0f172a;
+  font-weight: 800;
+  padding: 10px 16px;
+  border-radius: 10px;
+  z-index: 99999;
+  text-decoration: none;
+  transition: top 0.2s ease;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ========================================================================== */
+/* Toast Container & Celebrations                                             */
+/* ========================================================================== */
+.feria-toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+  pointer-events: none;
+}
+
+.feria-toast {
+  background: var(--bg-card-hover);
+  color: var(--text-main);
+  border: 1.5px solid var(--accent-gold);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  pointer-events: auto;
+  animation: toastSlideIn 0.25s ease;
+}
+
+@keyframes toastSlideIn {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.celebration-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  overflow: hidden;
+}
+
+.confetti-piece {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  font-size: 20px;
+  font-weight: 900;
+  will-change: transform, opacity;
+  animation: confettiBurst 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes confettiBurst {
+  0% { transform: translate(-50%, -50%) scale(0.7); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rot)) scale(1.1); opacity: 0; }
+}
+
+/* ========================================================================== */
+/* Family CTA & Mesa Nav Button                                               */
+/* ========================================================================== */
+.btn-mesa-nav {
+  background: linear-gradient(135deg, rgba(244, 63, 94, 0.22), rgba(251, 191, 36, 0.22));
+  border-color: var(--accent-rose);
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.hero-family-cta {
+  margin: 18px auto 6px;
+  display: flex;
+  justify-content: center;
+}
+
+.btn-family-hero {
+  background: linear-gradient(135deg, #e11d48, #f59e0b);
+  color: #ffffff;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 24px;
+  font-family: var(--font-accent);
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(225, 29, 72, 0.35);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.btn-family-hero:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(245, 158, 11, 0.45);
+}
+
+/* ========================================================================== */
+/* Seasonal Event Banner & Challenges                                         */
+/* ========================================================================== */
+.seasonal-challenges-section {
+  margin-bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.seasonal-banner {
+  background: linear-gradient(120deg, rgba(244, 63, 94, 0.16), rgba(251, 191, 36, 0.16));
+  border: 1px solid var(--border-card);
+  border-radius: 18px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.seasonal-banner-icon {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.seasonal-banner-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--accent-gold);
+  letter-spacing: 0.4px;
+}
+
+.seasonal-banner-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.challenges-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.challenge-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.challenge-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.challenge-period-badge {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--accent-cyan);
+}
+
+.challenge-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.challenge-progress-bar {
+  width: 100%;
+  height: 7px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.challenge-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-gold), var(--accent-green));
+  transition: width 0.3s ease;
+}
+
+.challenge-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.btn-claim-challenge {
+  background: var(--accent-green);
+  color: #052e16;
+  border: none;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.btn-claim-challenge:disabled {
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+/* ========================================================================== */
+/* Discovery Strip: Featured Game of the Day & Recently Played                */
+/* ========================================================================== */
+.discovery-section {
+  margin-bottom: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.featured-game-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--accent-gold);
+  border-radius: 18px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.featured-game-info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.featured-game-icon {
+  font-size: 40px;
+  background: var(--bg-elevated);
+  border-radius: 14px;
+  padding: 10px;
+  border: 1px solid var(--border-card);
+}
+
+.featured-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: #0f172a;
+  background: var(--accent-gold);
+  padding: 2px 8px;
+  border-radius: 999px;
+  margin-bottom: 4px;
+}
+
+.recently-played-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.recent-chip {
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recent-chip:hover {
+  border-color: var(--accent-gold);
+}
+
+/* ========================================================================== */
+/* Filter Right Controls & View Toggle                                        */
+/* ========================================================================== */
+.filter-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.view-toggle {
+  display: inline-flex;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.view-toggle-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.view-toggle-btn.active {
+  background: var(--accent-gold);
+  color: #0f172a;
+}
+
+.booth-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.meta-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pregonero-line {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--accent-gold);
+  background: rgba(251, 191, 36, 0.08);
+  border-left: 3px solid var(--accent-gold);
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+
+/* ========================================================================== */
+/* Illustrated Interactive Feria Plaza Map                                  */
+/* ========================================================================== */
+.feria-map-section {
+  margin-bottom: 34px;
+}
+
+.feria-plaza-map {
+  position: relative;
+  width: 100%;
+  min-height: 440px;
+  border-radius: 24px;
+  border: 2px solid var(--border-bright);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(251, 191, 36, 0.16) 0%, transparent 35%),
+    repeating-radial-gradient(circle at 50% 50%, transparent 0, transparent 42px, rgba(251, 191, 36, 0.07) 43px, rgba(251, 191, 36, 0.07) 44px),
+    var(--bg-card);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  padding: 16px;
+}
+
+.plaza-kiosco {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 120px;
+  height: 120px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--accent-gold) 0%, #b45309 100%);
+  color: #0f172a;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 13px;
+  border: 4px solid #fff7ed;
+  box-shadow: 0 0 36px rgba(251, 191, 36, 0.55);
+  z-index: 2;
+  cursor: pointer;
+}
+
+.map-booth-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  background: var(--bg-elevated);
+  border: 2px solid var(--border-bright);
+  border-radius: 16px;
+  padding: 8px 12px;
+  min-width: 112px;
+  text-align: center;
+  cursor: pointer;
+  color: var(--text-main);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s ease, border-color 0.2s ease;
+  animation: boothFloat 4.5s ease-in-out infinite alternate;
+}
+
+.map-booth-pin:nth-child(even) {
+  animation-delay: -1.8s;
+}
+
+@keyframes boothFloat {
+  from { transform: translate(-50%, -50%) translateY(0); }
+  to { transform: translate(-50%, -50%) translateY(-5px); }
+}
+
+.map-booth-pin:hover {
+  border-color: var(--accent-rose);
+  transform: translate(-50%, -50%) scale(1.07);
+  z-index: 5;
+}
+
+.map-booth-pin-icon {
+  font-size: 26px;
+  display: block;
+}
+
+.map-booth-pin-title {
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.map-booth-pin-op {
+  font-size: 10px;
+  color: var(--accent-gold);
+  margin-top: 2px;
+}
+
+@media (max-width: 720px) {
+  .filter-pills {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .filter-btn {
+    flex-shrink: 0;
+  }
+
+  .feria-plaza-map {
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .plaza-kiosco,
+  .map-booth-pin {
+    position: relative;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    animation: none;
+    width: 100%;
+    height: auto;
+    border-radius: 14px;
+    padding: 12px 8px;
+  }
+
+  .plaza-kiosco {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ========================================================================== */
+/* Mesa Familiar Modal Styles                                                 */
+/* ========================================================================== */
+.mesa-modal-card {
+  max-width: 680px !important;
+}
+
+.mesa-code-banner {
+  background: var(--bg-elevated);
+  border: 1.5px dashed var(--accent-gold);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.mesa-code-big {
+  font-family: var(--font-display);
+  font-size: 28px;
+  letter-spacing: 3px;
+  color: var(--accent-gold);
+}
+
+.mesa-share-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.mesa-qr-box {
+  background: #ffffff;
+  padding: 6px;
+  border-radius: 10px;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mesa-launch-banner {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.22));
+  border: 1.5px solid var(--accent-green);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mesa-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.mesa-member-row {
+  background: var(--bg-elevated);
+  border-radius: 10px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.mesa-vote-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mesa-vote-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-card);
+  border-radius: 12px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+}
+
+.mesa-vote-card-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+
+.mesa-mini-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-card);
+  color: var(--text-main);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mesa-mini-btn.fav-active {
+  background: rgba(251, 191, 36, 0.25);
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
+}
+
+/* ========================================================================== */
+/* Passport Prize Shelf & Achievements                                        */
+/* ========================================================================== */
+.passport-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.shelf-item {
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 8px 6px;
+  text-align: center;
+  font-size: 11px;
+}
+
+.shelf-item.locked {
+  opacity: 0.42;
+  filter: grayscale(1);
+}
+
+.cultural-note-box {
+  background: rgba(6, 182, 212, 0.1);
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+}
