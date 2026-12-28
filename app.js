@@ -2772,22 +2772,72 @@ async function toggleMesaFavorite(gameId) {
   } catch (_) {}
 }
 
-async function launchMesaGame(gameId) {
+let selectedHostGameId = '';
+
+function selectHostGame(gameId) {
+  selectedHostGameId = gameId;
+  audio.playWoodClick();
+  renderMesaModal();
+}
+
+function openGameToCreateRoom(gameId) {
   if (!state.currentMesa) return;
-  const roomInput = document.getElementById('mesaRoomCodeInput');
-  const roomCode = roomInput ? roomInput.value.trim() : '';
+  const isEs = state.lang === 'es';
+  launchGameWithToken(gameId, { mesaCode: state.currentMesa.code });
+  showFeriaToast(
+    isEs
+      ? 'Crea la sala en el juego y luego pega el link o código aquí para compartirla con tu familia.'
+      : 'Create the room in the game, then paste the room link or code here to share it with your family.'
+  );
+}
+
+async function launchMesaGame(gameId) {
+  if (!state.currentMesa || !state.passport) return;
+  const isEs = state.lang === 'es';
+  const roomInput = document.getElementById('mesaRoomInput');
+  const rawVal = roomInput ? roomInput.value.trim() : '';
+
+  if (!rawVal) {
+    showFeriaToast(
+      isEs
+        ? 'Primero crea la sala del juego y pega el código o enlace de la sala.'
+        : 'First create the game room and paste its link or code.'
+    );
+    if (roomInput) roomInput.focus();
+    return;
+  }
+
+  const isUrl = /^https?:\/\//i.test(rawVal);
+  const payload = {
+    passport_id: state.passport.id,
+    game_id: gameId,
+    room_code: isUrl ? null : rawVal,
+    room_url: isUrl ? rawVal : null
+  };
+
   try {
     const res = await fetch(`/api/mesa/${encodeURIComponent(state.currentMesa.code)}/launch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ game_id: gameId, room_code: roomCode || null, room_url: null })
+      body: JSON.stringify(payload)
     });
     if (res.ok) {
       state.currentMesa = await res.json();
+      audio.playFanfare();
+      triggerCelebration('🎮');
+      showFeriaToast(
+        isEs
+          ? '✅ ¡Sala publicada! Tu familia ya puede entrar desde la Mesa.'
+          : '✅ Room published! Your family can now join from the Table.'
+      );
       renderMesaModal();
+    } else {
+      const errText = await res.text();
+      showFeriaToast(errText || (isEs ? 'No se pudo publicar la sala.' : 'Could not publish the room.'));
     }
-  } catch (_) {}
-  launchGameWithToken(gameId, { mesaCode: state.currentMesa.code, roomCode });
+  } catch (_) {
+    showFeriaToast(isEs ? 'Error de conexión al publicar la sala.' : 'Connection error while publishing the room.');
+  }
 }
 
 function copyMesaLink() {
@@ -2859,12 +2909,26 @@ function renderMesaModal() {
       : `Come play at La Feria! Join our Family Table "${m.name}" here: ${shareUrl}`
   );
   const activeGame = m.active_game_id ? GAMES_DATA.find(g => g.id === m.active_game_id) : null;
+  const hasPublishedRoom = Boolean(activeGame && (m.active_room_code || m.active_room_url));
+  const isHost = Boolean(state.passport && state.passport.id === m.host_passport_id);
+
+  // Pick default game for host: explicit selection -> highest voted -> loteria
+  let defaultGameId = selectedHostGameId;
+  if (!defaultGameId || !GAMES_DATA.some(g => g.id === defaultGameId)) {
+    const voteEntries = Object.entries(m.votes || {}).sort((a, b) => b[1] - a[1]);
+    defaultGameId = voteEntries.length > 0 ? voteEntries[0][0] : 'loteria';
+  }
+  const selectedGame = GAMES_DATA.find(g => g.id === defaultGameId) || GAMES_DATA[0];
+  const selectedTitle = (selectedGame[state.lang] || selectedGame.es).title;
 
   content.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
       <div>
         <h2 style="font-family:var(--font-display); font-size:22px; color:var(--accent-gold);">${escapeHtml(m.name)}</h2>
-        <div style="font-size:12px; color:var(--text-muted);">${isEs ? 'Noche de Juegos en Familia' : 'Family Game Night'}</div>
+        <div style="font-size:12px; color:var(--text-muted);">
+          ${isEs ? 'Noche de Juegos en Familia' : 'Family Game Night'}
+          ${isHost ? ` · <span style="color:var(--accent-gold); font-weight:800;">👑 ${isEs ? 'Eres anfitrión' : 'You are host'}</span>` : ''}
+        </div>
       </div>
       <button type="button" class="btn-secondary" onclick="state.currentMesa=null; renderMesaModal();" style="padding:6px 10px; font-size:11px;">
         ${isEs ? 'Cambiar Mesa' : 'Switch Table'}
@@ -2883,17 +2947,25 @@ function renderMesaModal() {
       <div class="mesa-qr-box">${generateMiniQrSvg(shareUrl)}</div>
     </div>
 
-    ${activeGame ? `
+    ${hasPublishedRoom ? `
       <div class="mesa-launch-banner">
         <div>
-          <div style="font-size:11px; font-weight:900; color:var(--accent-green); text-transform:uppercase;">${isEs ? '🎮 Partida Activa' : '🎮 Active Match'}</div>
-          <div style="font-weight:800; font-size:15px;">${activeGame.icon} ${escapeHtml((activeGame[state.lang] || activeGame.es).title)}${m.active_room_code ? ` · ${isEs ? 'Sala' : 'Room'} ${escapeHtml(m.active_room_code)}` : ''}</div>
+          <div style="font-size:11px; font-weight:900; color:var(--accent-green); text-transform:uppercase;">${isEs ? '🎮 ¡Sala lista!' : '🎮 Room Ready!'}</div>
+          <div style="font-weight:800; font-size:15px;">
+            ${activeGame.icon} ${escapeHtml((activeGame[state.lang] || activeGame.es).title)}${m.active_room_code ? ` · ${isEs ? 'Sala' : 'Room'} ${escapeHtml(m.active_room_code)}` : ''}
+          </div>
         </div>
-        <button type="button" class="btn-primary-play" style="width:auto; padding:8px 16px;" onclick="launchGameWithToken('${activeGame.id}', { mesaCode: '${escapeHtml(m.code)}', roomCode: '${escapeHtml(m.active_room_code || '')}' })">
-          ${isEs ? '¡Entrar Ahora!' : 'Join Now!'}
+        <button type="button" class="btn-primary-play" style="width:auto; padding:8px 16px;" onclick="launchGameWithToken('${activeGame.id}', { mesaCode: '${escapeHtml(m.code)}', roomCode: '${escapeHtml(m.active_room_code || '')}', roomUrl: '${escapeHtml(m.active_room_url || '')}' })">
+          ${isEs ? '¡Entrar a la Sala!' : 'Join Room!'}
         </button>
       </div>
-    ` : ''}
+    ` : (!isHost ? `
+      <div style="background:rgba(255,255,255,0.05); border:1px dashed var(--border-card); border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:12.5px; color:var(--text-muted); text-align:center;">
+        ${isEs
+          ? '⏳ Esperando a que el anfitrión cree y comparta la sala del próximo juego. ¡Vota abajo!'
+          : '⏳ Waiting for the host to create and share the next game room. Vote below!'}
+      </div>
+    ` : '')}
 
     <div style="margin-bottom:14px;">
       <div style="font-size:13px; font-weight:800; color:var(--accent-gold); margin-bottom:6px;">
@@ -2902,7 +2974,12 @@ function renderMesaModal() {
       <div class="mesa-members-list">
         ${m.members.map((mem, idx) => `
           <div class="mesa-member-row">
-            <span><strong>${idx + 1}.</strong> <span aria-hidden="true">${escapeHtml(mem.avatar)}</span> ${escapeHtml(mem.nickname)}</span>
+            <span>
+              <strong>${idx + 1}.</strong>
+              <span aria-hidden="true">${escapeHtml(mem.avatar)}</span>
+              ${escapeHtml(mem.nickname)}
+              ${mem.passport_id === m.host_passport_id ? `<span title="${isEs ? 'Anfitrión' : 'Host'}" style="margin-left:4px; font-size:11px;">👑</span>` : ''}
+            </span>
             <span style="color:var(--accent-gold); font-weight:800;">${mem.points} pts · ${mem.wins} ${isEs ? 'vict.' : 'wins'}</span>
           </div>
         `).join('')}
@@ -2914,28 +2991,50 @@ function renderMesaModal() {
         <div style="font-size:13px; font-weight:800; color:var(--accent-cyan);">
           ${isEs ? '🗳️ ¿A qué jugamos ahora?' : '🗳️ What should we play next?'}
         </div>
-        <input id="mesaRoomCodeInput" type="text" class="passport-form-input" style="margin-bottom:0; max-width:170px; padding:6px 10px; font-size:12px;" placeholder="${isEs ? 'Código sala (opcional)' : 'Room code (optional)'}" />
+        ${!isHost ? `<span style="font-size:11px; color:var(--text-muted);">${isEs ? 'Solo el anfitrión puede iniciar la sala' : 'Only the host can start the room'}</span>` : ''}
       </div>
       <div class="mesa-vote-grid">
         ${GAMES_DATA.map(g => {
           const votes = (m.votes && m.votes[g.id]) || 0;
           const isFav = Array.isArray(m.favorite_games) && m.favorite_games.includes(g.id);
+          const isSelected = isHost && g.id === selectedGame.id;
           const title = (g[state.lang] || g.es).title.replace(' Online', '').replace(' 3D', '');
           return `
-            <div class="mesa-vote-card">
+            <div class="mesa-vote-card" style="${isSelected ? 'border-color:var(--accent-gold); box-shadow:0 0 0 1px var(--accent-gold);' : ''}">
               <div style="font-size:22px;" aria-hidden="true">${g.icon}</div>
               <div style="font-size:11px; font-weight:800;">${escapeHtml(title)}</div>
               <div class="mesa-vote-card-actions">
                 <button type="button" class="mesa-mini-btn" onclick="voteMesaGame('${g.id}')" title="${isEs ? 'Votar' : 'Vote'}">👍 ${votes}</button>
                 <button type="button" class="mesa-mini-btn ${isFav ? 'fav-active' : ''}" onclick="toggleMesaFavorite('${g.id}')" aria-label="${isEs ? 'Favorito' : 'Favorite'}">${isFav ? '★' : '☆'}</button>
               </div>
-              <button type="button" class="btn-claim-challenge" style="width:100%;" onclick="launchMesaGame('${g.id}')">
-                ${isEs ? 'Abrir' : 'Play'}
-              </button>
+              ${isHost ? `
+                <button type="button" class="mesa-mini-btn ${isSelected ? 'fav-active' : ''}" style="width:100%;" onclick="selectHostGame('${g.id}')">
+                  ${isSelected ? (isEs ? '✓ Elegido' : '✓ Selected') : (isEs ? 'Elegir' : 'Select')}
+                </button>
+              ` : ''}
             </div>
           `;
         }).join('')}
       </div>
+
+      ${isHost ? `
+        <div style="background:var(--bg-elevated); border:1px solid var(--accent-gold); border-radius:14px; padding:12px; margin-top:12px;">
+          <div style="font-size:12px; font-weight:800; color:var(--accent-gold); margin-bottom:8px;">
+            👑 ${isEs ? 'Panel del Anfitrión — Publicar Sala de' : 'Host Panel — Share Room for'} ${selectedGame.icon} ${escapeHtml(selectedTitle)}
+          </div>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <button type="button" class="btn-secondary" style="width:100%; justify-content:center;" onclick="openGameToCreateRoom('${selectedGame.id}')">
+              1. ${isEs ? `Abrir ${selectedTitle} y crear sala` : `Open ${selectedTitle} & create room`}
+            </button>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="mesaRoomInput" type="text" class="passport-form-input" style="margin-bottom:0; flex:1; min-width:180px; padding:8px 10px; font-size:12px;" placeholder="${isEs ? 'Pega el link o código de la sala' : 'Paste room link or code'}" />
+              <button type="button" class="btn-primary-play" style="width:auto; padding:8px 16px; font-size:12px;" onclick="launchMesaGame('${selectedGame.id}')">
+                2. ${isEs ? 'Compartir Sala con la Mesa' : 'Share Room with Table'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
     </div>
   `;
 }
@@ -2951,6 +3050,8 @@ window.createFamilyMesa = createFamilyMesa;
 window.joinMesaByCode = joinMesaByCode;
 window.voteMesaGame = voteMesaGame;
 window.toggleMesaFavorite = toggleMesaFavorite;
+window.selectHostGame = selectHostGame;
+window.openGameToCreateRoom = openGameToCreateRoom;
 window.launchMesaGame = launchMesaGame;
 window.copyMesaLink = copyMesaLink;
 window.renderMesaModal = renderMesaModal;
