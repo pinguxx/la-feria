@@ -41,6 +41,8 @@ const VALID_GAME_IDS: &[&str] = &[
     "oca",
 ];
 
+const MINI_FERIA_DAILY_LIMIT: i64 = 5;
+
 #[derive(Clone)]
 pub struct AppState {
     pub visitors_count: Arc<AtomicUsize>,
@@ -636,6 +638,8 @@ async fn get_passport_progress_handler(
         "games_played_ids": progress.games_played_ids,
         "challenges": challenges,
         "seasonal_event": event,
+        "mini_feria_today_plays": *progress.today_by_game.get("mini_feria").unwrap_or(&0),
+        "mini_feria_daily_limit": MINI_FERIA_DAILY_LIMIT,
     })))
 }
 
@@ -798,6 +802,19 @@ async fn award_rewards_handler(
             StatusCode::TOO_MANY_REQUESTS,
             "Demasiadas recompensas seguidas. Espera un momento.".into(),
         ));
+    }
+
+    if clean_game == "mini_feria" {
+        let played_today = state
+            .db
+            .count_today_game_plays(&resolved_passport_id, "mini_feria")
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        if played_today >= MINI_FERIA_DAILY_LIMIT {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Límite diario de 5 tiros en el Puesto de la Suerte alcanzado".into(),
+            ));
+        }
     }
 
     let (max_coins, max_tickets, max_score) = if clean_game == "mini_feria" {
@@ -1732,5 +1749,100 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn test_mini_feria_daily_cap() {
+        let app = app_router(test_state());
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/passport/quick")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({ "nickname": "Caniquero", "avatar": "🔮" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let p: db::Passport = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+
+        for i in 0..MINI_FERIA_DAILY_LIMIT {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/rewards/award")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(
+                            serde_json::json!({
+                                "passport_id": p.id,
+                                "game_id": "mini_feria",
+                                "coins": 10,
+                                "tickets": 1,
+                                "score": 10
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "drop {} should succeed", i);
+        }
+
+        // 6th drop must be rejected with 429
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/rewards/award")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": p.id,
+                            "game_id": "mini_feria",
+                            "coins": 10,
+                            "tickets": 1,
+                            "score": 10
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+        // Progress should report 5/5 plays and allow claiming daily_mini_2
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/passport/{}/progress", p.id))
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let prog: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(prog["mini_feria_today_plays"], 5);
+        assert_eq!(prog["mini_feria_daily_limit"], 5);
     }
 }

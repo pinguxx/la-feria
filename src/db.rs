@@ -1126,6 +1126,21 @@ impl Database {
         Ok(unlocked)
     }
 
+    pub fn count_today_game_plays(
+        &self,
+        passport_id: &str,
+        game_id: &str,
+    ) -> Result<i64, rusqlite::Error> {
+        let day_start = current_timestamp().div_euclid(86_400) * 86_400;
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(1) FROM rewards_history WHERE passport_id = ?1 AND game_id = ?2 AND created_at >= ?3",
+            params![passport_id, game_id, day_start],
+            |r| r.get(0),
+        )?;
+        Ok(count)
+    }
+
     pub fn get_passport_progress(
         &self,
         passport_id: &str,

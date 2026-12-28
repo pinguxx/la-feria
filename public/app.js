@@ -830,14 +830,24 @@ class MiniFeriaGame {
 
   launch() {
     if (this.animating) return;
+    if (getMiniFeriaRemaining() <= 0) {
+      const phraseEl = document.getElementById('miniBoothPhrase');
+      if (phraseEl) {
+        phraseEl.textContent = state.lang === 'es'
+          ? '⏳ Ya usaste tus 5 tiros gratis de hoy en el Puesto de la Suerte. ¡Vuelve mañana!'
+          : '⏳ You used all 5 free drops today at the Lucky Booth. Come back tomorrow!';
+      }
+      updateMiniBoothButton();
+      return;
+    }
     this.animating = true;
     audio.playPlunger();
 
     this.marble = {
-      x: 110 + (Math.random() * 40 - 20),
+      x: 22 + Math.random() * (this.width - 44),
       y: 10,
-      vx: (Math.random() - 0.5) * 2,
-      vy: 1.5,
+      vx: (Math.random() - 0.5) * 4.4,
+      vy: 1.4 + Math.random() * 0.8,
       r: 6
     };
 
@@ -870,7 +880,7 @@ class MiniFeriaGame {
           this.marble.y = pin.y + Math.sin(angle) * minDist;
 
           const speed = Math.hypot(this.marble.vx, this.marble.vy);
-          this.marble.vx = Math.cos(angle) * speed * 0.75 + (Math.random() - 0.5);
+          this.marble.vx = Math.cos(angle) * speed * 0.75 + (Math.random() - 0.5) * 1.6;
           this.marble.vy = Math.sin(angle) * speed * 0.75;
           audio.playWoodClick();
         }
@@ -1010,6 +1020,58 @@ const PASSPORT_STORAGE_KEY = 'la_feria_passport_v1';
 const AVATAR_OPTIONS = ['🤼', '🎭', '🤠', '🌺', '💀', '🐯', '🦅', '🌮', '👑', '🎪'];
 let tempSelectedAvatar = '🤼';
 
+const MINI_FERIA_DAILY_LIMIT = 5;
+const MINI_FERIA_LOCAL_KEY = 'la_feria_mini_daily_v1';
+
+function getUtcDayKey() {
+  return 'd' + Math.floor(Date.now() / 86400000);
+}
+
+function getLocalMiniFeriaPlays() {
+  try {
+    const raw = localStorage.getItem(MINI_FERIA_LOCAL_KEY);
+    if (!raw) return 0;
+    const data = JSON.parse(raw);
+    if (data && data.day === getUtcDayKey()) return data.count || 0;
+  } catch (_) {}
+  return 0;
+}
+
+function incrementLocalMiniFeriaPlays() {
+  try {
+    const next = getLocalMiniFeriaPlays() + 1;
+    localStorage.setItem(MINI_FERIA_LOCAL_KEY, JSON.stringify({ day: getUtcDayKey(), count: next }));
+  } catch (_) {}
+}
+
+function getMiniFeriaRemaining() {
+  const limit = (state.progress && state.progress.mini_feria_daily_limit) || MINI_FERIA_DAILY_LIMIT;
+  const serverPlays = (state.progress && typeof state.progress.mini_feria_today_plays === 'number')
+    ? state.progress.mini_feria_today_plays
+    : null;
+  const used = serverPlays !== null ? serverPlays : getLocalMiniFeriaPlays();
+  return Math.max(0, limit - used);
+}
+
+function updateMiniBoothButton() {
+  const btn = document.getElementById('btnLaunchMini');
+  const txt = document.getElementById('btnLaunchText');
+  const limit = (state.progress && state.progress.mini_feria_daily_limit) || MINI_FERIA_DAILY_LIMIT;
+  const remaining = getMiniFeriaRemaining();
+  if (btn) btn.disabled = remaining <= 0;
+  if (txt) {
+    if (remaining <= 0) {
+      txt.textContent = state.lang === 'es'
+        ? `Límite diario alcanzado (0/${limit})`
+        : `Daily limit reached (0/${limit})`;
+    } else {
+      txt.textContent = state.lang === 'es'
+        ? `¡Soltar Canica! (${remaining}/${limit} hoy)`
+        : `Drop Marble! (${remaining}/${limit} today)`;
+    }
+  }
+}
+
 // Passport Management
 async function initPassport() {
   let localPassport = null;
@@ -1025,32 +1087,24 @@ async function initPassport() {
     state.tickets = localPassport.tickets ?? 5;
     updatePassportDisplay();
 
-    // Background sync with Axum Rust backend
+    // Upsert directly via POST /api/passport/profile to avoid 404 console errors
+    // when the server restarts with a fresh database.
     try {
-      const res = await fetch(`/api/passport/${encodeURIComponent(localPassport.id)}`);
-      if (res.ok) {
-        const remote = await res.json();
-        state.passport = remote;
-        state.tickets = remote.tickets ?? 5;
-        savePassportLocally(remote);
+      const syncRes = await fetch('/api/passport/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: localPassport.id,
+          nickname: localPassport.nickname || 'Marchante',
+          avatar: localPassport.avatar || '🤼'
+        })
+      });
+      if (syncRes.ok) {
+        const synced = await syncRes.json();
+        state.passport = synced;
+        state.tickets = synced.tickets ?? 5;
+        savePassportLocally(synced);
         updatePassportDisplay();
-      } else if (res.status === 404) {
-        // Pasaporte no está en la base de datos: sincronizar/crear de inmediato
-        const syncRes = await fetch('/api/passport/profile', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: localPassport.id,
-            nickname: localPassport.nickname || 'Marchante',
-            avatar: localPassport.avatar || '🤼'
-          })
-        });
-        if (syncRes.ok) {
-          const synced = await syncRes.json();
-          state.passport = synced;
-          savePassportLocally(synced);
-          updatePassportDisplay();
-        }
       }
     } catch (e) {
       // Offline or static hosting
@@ -1558,8 +1612,7 @@ function updateLanguageElements() {
   const miniCanvasNote = document.getElementById('miniCanvasNote');
   if (miniCanvasNote) miniCanvasNote.textContent = t.miniCanvasNote;
 
-  const btnLaunchText = document.getElementById('btnLaunchText');
-  if (btnLaunchText) btnLaunchText.textContent = state.lang === 'es' ? '¡Soltar Canica! (Gratis)' : 'Drop Marble! (Free)';
+  updateMiniBoothButton();
 
   // Filter Buttons
   const fAll = document.getElementById('filterBtnAll');
@@ -1720,15 +1773,12 @@ async function onMiniGameWin(cup) {
   const earnedTickets = cup.tickets || 1;
   const earnedCoins = cup.pts || 10;
 
-  if (state.passport) {
-    state.passport.tickets = (state.passport.tickets || 0) + earnedTickets;
-    state.passport.coins = (state.passport.coins || 0) + earnedCoins;
-    savePassportLocally(state.passport);
-    updatePassportDisplay();
+  let cappedByServer = false;
+  let awardedByServer = false;
 
-    // Persist to backend rewards API
+  if (state.passport) {
     try {
-      fetch('/api/rewards/award', {
+      const res = await fetch('/api/rewards/award', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1739,20 +1789,47 @@ async function onMiniGameWin(cup) {
           score: cup.pts || 10,
           note: 'Puesto de la Suerte'
         })
-      }).then(async res => {
-        if (res.ok) {
-          const updated = await res.json();
-          state.passport = updated;
-          savePassportLocally(updated);
-          updatePassportDisplay();
-          fetchLeaderboard();
-        }
-      }).catch(() => {});
-    } catch (e) {}
+      });
+      if (res.ok) {
+        awardedByServer = true;
+        const updated = await res.json();
+        state.passport = updated;
+        savePassportLocally(updated);
+        updatePassportDisplay();
+        fetchLeaderboard();
+      } else if (res.status === 429) {
+        cappedByServer = true;
+      } else {
+        state.passport.tickets = (state.passport.tickets || 0) + earnedTickets;
+        state.passport.coins = (state.passport.coins || 0) + earnedCoins;
+        savePassportLocally(state.passport);
+        updatePassportDisplay();
+      }
+    } catch (e) {
+      // Offline / static fallback
+      state.passport.tickets = (state.passport.tickets || 0) + earnedTickets;
+      state.passport.coins = (state.passport.coins || 0) + earnedCoins;
+      savePassportLocally(state.passport);
+      updatePassportDisplay();
+    }
   } else {
     state.tickets += earnedTickets;
     updateTicketDisplay();
   }
+
+  if (cappedByServer) {
+    const phraseEl = document.getElementById('miniBoothPhrase');
+    if (phraseEl) {
+      phraseEl.textContent = state.lang === 'es'
+        ? '⏳ Ya usaste tus 5 tiros gratis de hoy en el Puesto de la Suerte. ¡Vuelve mañana!'
+        : '⏳ You used all 5 free drops today at the Lucky Booth. Come back tomorrow!';
+    }
+    await fetchPassportProgress();
+    updateMiniBoothButton();
+    return;
+  }
+
+  incrementLocalMiniFeriaPlays();
 
   const phraseEl = document.getElementById('miniBoothPhrase');
   if (phraseEl) {
@@ -1771,7 +1848,10 @@ async function onMiniGameWin(cup) {
     setTimeout(() => badge.style.transform = '', 300);
   }
   triggerCelebration(`+${earnedTickets} 🎫`);
-  fetchPassportProgress();
+  if (awardedByServer) {
+    await fetchPassportProgress();
+  }
+  updateMiniBoothButton();
 }
 
 function updateTicketDisplay() {
@@ -2414,6 +2494,7 @@ async function fetchPassportProgress() {
     if (res.ok) {
       state.progress = await res.json();
       renderSeasonalAndChallenges();
+      updateMiniBoothButton();
     }
   } catch (_) {}
 }
