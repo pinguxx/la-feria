@@ -480,6 +480,7 @@ pub struct VoteMesaRequest {
 
 #[derive(Debug, Deserialize)]
 pub struct LaunchMesaRequest {
+    pub passport_id: String,
     pub game_id: String,
     pub room_code: Option<String>,
     pub room_url: Option<String>,
@@ -985,12 +986,54 @@ async fn launch_mesa_handler(
     if !VALID_GAME_IDS.contains(&payload.game_id.as_str()) {
         return Err((StatusCode::BAD_REQUEST, "Juego no válido".into()));
     }
-    match state.db.launch_mesa_game(
-        &code,
-        &payload.game_id,
-        payload.room_code.as_deref(),
-        payload.room_url.as_deref(),
-    ) {
+
+    let existing = match state.db.get_mesa(&code) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "Mesa no encontrada".into())),
+        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    };
+
+    if existing.host_passport_id != payload.passport_id {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Solo el anfitrión puede iniciar una nueva partida".into(),
+        ));
+    }
+
+    let clean_room_code = payload
+        .room_code
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let clean_room_url = payload
+        .room_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if clean_room_code.is_none() && clean_room_url.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Primero crea la sala del juego y pega el código o enlace de la sala".into(),
+        ));
+    }
+
+    if let Some(url) = clean_room_url {
+        let valid_scheme = url.starts_with("https://")
+            || url.starts_with("http://localhost")
+            || url.starts_with("http://127.0.0.1");
+        if !valid_scheme {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "El enlace de la sala debe comenzar con https://".into(),
+            ));
+        }
+    }
+
+    match state
+        .db
+        .launch_mesa_game(&code, &payload.game_id, clean_room_code, clean_room_url)
+    {
         Ok(Some(m)) => {
             let msg = serde_json::json!({
                 "type": "mesa_launch",
@@ -1844,5 +1887,161 @@ mod tests {
         .unwrap();
         assert_eq!(prog["mini_feria_today_plays"], 5);
         assert_eq!(prog["mini_feria_daily_limit"], 5);
+    }
+
+    #[tokio::test]
+    async fn test_mesa_host_only_launch_requires_room() {
+        let app = app_router(test_state());
+
+        let create_passport = |nick: &str| {
+            let app = app.clone();
+            let nick = nick.to_string();
+            async move {
+                let resp = app
+                    .oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri("/api/passport/quick")
+                            .header("content-type", "application/json")
+                            .body(axum::body::Body::from(
+                                serde_json::json!({ "nickname": nick, "avatar": "👑" }).to_string(),
+                            ))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let bytes = axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<db::Passport>(&bytes).unwrap()
+            }
+        };
+
+        let host = create_passport("Anfitrion").await;
+        let guest = create_passport("Invitado").await;
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/mesa/create")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "name": "Navidad",
+                            "passport_id": host.id,
+                            "nickname": host.nickname,
+                            "avatar": host.avatar
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let mesa: db::MesaState = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+
+        // Guest cannot launch (403 Forbidden)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/mesa/{}/launch", mesa.code))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": guest.id,
+                            "game_id": "loteria",
+                            "room_code": "ABC123"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Host without room_code or room_url rejected (400 Bad Request)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/mesa/{}/launch", mesa.code))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": host.id,
+                            "game_id": "loteria"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // Host with javascript: URL rejected (400 Bad Request)
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/mesa/{}/launch", mesa.code))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": host.id,
+                            "game_id": "loteria",
+                            "room_url": "javascript:alert(1)"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // Host with valid room_url succeeds (200 OK)
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/mesa/{}/launch", mesa.code))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "passport_id": host.id,
+                            "game_id": "loteria",
+                            "room_url": "https://loteria-zhet.onrender.com/?room=NAVIDAD"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let updated: db::MesaState = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(updated.active_game_id.as_deref(), Some("loteria"));
+        assert_eq!(
+            updated.active_room_url.as_deref(),
+            Some("https://loteria-zhet.onrender.com/?room=NAVIDAD")
+        );
     }
 }
