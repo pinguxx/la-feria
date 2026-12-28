@@ -2677,12 +2677,17 @@ const state = {
   lang: 'es', // 'es' or 'en'
   tickets: 5,
   passport: null,
+  progress: null,
   activeFilter: 'all',
+  viewMode: 'grid', // 'grid' or 'map'
   searchQuery: '',
   theme: 'noche',
   audioEnabled: false,
   musicPlaying: false,
+  ambiencePlaying: false,
   activeModalGameId: null,
+  currentMesa: null,
+  recentGames: [],
   prizes: {
     puerquito: 0,
     luchador: 0,
@@ -3826,6 +3831,29 @@ function openPassportModal() {
       </div>
     </div>
 
+    <!-- Prize Shelf & Achievements -->
+    <div style="background: var(--bg-elevated); border: 1px solid var(--border-card); border-radius: 14px; padding: 14px; margin-bottom: 18px;">
+      <div style="font-size: 13px; font-weight: 800; color: var(--accent-gold); margin-bottom: 4px;">
+        ${state.lang === 'es' ? '🏆 Tu Vitrina de Premios' : '🏆 Your Prize Shelf'}
+      </div>
+      <div class="passport-shelf-grid">
+        ${PRIZES_DATA.map(p => {
+          const pd = p[state.lang] || p.es;
+          const cnt = (state.progress && state.progress.redeemed_prizes && state.progress.redeemed_prizes[p.id]) || state.prizes[p.id] || 0;
+          return `<div class="shelf-item ${cnt > 0 ? '' : 'locked'}"><div style="font-size:22px;" aria-hidden="true">${p.icon}</div><div style="font-weight:700;">${escapeHtml(pd.name.split(' ')[0])}</div><div style="color:var(--accent-green);font-weight:800;">×${cnt}</div></div>`;
+        }).join('')}
+      </div>
+      <div style="font-size: 13px; font-weight: 800; color: var(--accent-cyan); margin: 14px 0 4px;">
+        ${state.lang === 'es' ? '🎖️ Logros de la Feria' : '🎖️ Fair Achievements'}
+      </div>
+      <div class="passport-shelf-grid">
+        ${ACHIEVEMENTS_META.map(a => {
+          const unlocked = state.progress && Array.isArray(state.progress.achievements) && state.progress.achievements.some(x => x.achievement_id === a.id);
+          return `<div class="shelf-item ${unlocked ? '' : 'locked'}" title="${escapeHtml(state.lang === 'es' ? a.desc_es : a.desc_en)}"><div style="font-size:20px;" aria-hidden="true">${a.icon}</div><div style="font-weight:700;">${escapeHtml(state.lang === 'es' ? a.es : a.en)}</div></div>`;
+        }).join('')}
+      </div>
+    </div>
+
     <!-- Passport ID & Copy -->
     <div style="background: rgba(0,0,0,0.25); border: 1px dashed var(--border-card); border-radius: 12px; padding: 10px 14px; margin-bottom: 20px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
       <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
@@ -4114,8 +4142,11 @@ function renderLeaderboardRows(entries) {
 
 // UI Handlers & Renderers
 function initApp() {
+  loadRecentGames();
   updateLanguageElements();
   initPassport();
+  renderDiscoveryStrip();
+  renderSeasonalAndChallenges();
   renderBooths();
   renderPrizes();
   updateTicketDisplay();
@@ -4126,6 +4157,7 @@ function initApp() {
   setupEventListeners();
   randomizePhrase();
   initWebSocket();
+  checkMesaDeepLink();
 }
 
 function updateLanguageElements() {
@@ -4408,6 +4440,8 @@ async function onMiniGameWin(cup) {
     badge.style.transform = 'scale(1.15)';
     setTimeout(() => badge.style.transform = '', 300);
   }
+  triggerCelebration(`+${earnedTickets} 🎫`);
+  fetchPassportProgress();
 }
 
 function updateTicketDisplay() {
@@ -4568,6 +4602,8 @@ async function redeemPrize(prizeId) {
     const d = prize[state.lang] || prize.es;
     phraseEl.innerHTML = t.redeemedPhrase(d.name, d.phrase);
   }
+  triggerCelebration(prize.icon);
+  fetchPassportProgress();
 }
 
 function openGameModal(gameId) {
