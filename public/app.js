@@ -3026,7 +3026,7 @@ function renderMesaModal() {
   const selectedTitle = (selectedGame[state.lang] || selectedGame.es).title;
 
   content.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; padding-right:44px; flex-wrap:wrap;">
       <div>
         <h2 style="font-family:var(--font-display); font-size:22px; color:var(--accent-gold);">${escapeHtml(m.name)}</h2>
         <div style="font-size:12px; color:var(--text-muted);">
