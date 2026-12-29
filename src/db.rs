@@ -108,7 +108,7 @@ pub fn current_week_key(ts: i64) -> String {
     format!("w{}", ts.div_euclid(86_400 * 7))
 }
 
-fn generate_mesa_code() -> String {
+pub fn generate_mesa_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     let bytes = *Uuid::new_v4().as_bytes();
     (0..6)

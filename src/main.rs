@@ -1017,12 +1017,13 @@ async fn launch_mesa_handler(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    if clean_room_code.is_none() && clean_room_url.is_none() {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "Primero crea la sala del juego y pega el código o enlace de la sala".into(),
-        ));
-    }
+    let auto_generated_code;
+    let effective_room_code = if clean_room_code.is_none() && clean_room_url.is_none() {
+        auto_generated_code = db::generate_mesa_code();
+        Some(auto_generated_code.as_str())
+    } else {
+        clean_room_code
+    };
 
     if let Some(url) = clean_room_url {
         let valid_scheme = url.starts_with("https://")
@@ -1038,7 +1039,7 @@ async fn launch_mesa_handler(
 
     match state
         .db
-        .launch_mesa_game(&code, &payload.game_id, clean_room_code, clean_room_url)
+        .launch_mesa_game(&code, &payload.game_id, effective_room_code, clean_room_url)
     {
         Ok(Some(m)) => {
             let msg = serde_json::json!({
@@ -1975,7 +1976,7 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
-        // Host without room_code or room_url rejected (400 Bad Request)
+        // Host without room_code or room_url auto-generates a 6-char uppercase code (200 OK)
         let resp = app
             .clone()
             .oneshot(
@@ -1994,7 +1995,20 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let auto_launched: db::MesaState = serde_json::from_slice(
+            &axum::body::to_bytes(resp.into_body(), 1024 * 16)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let gen_code = auto_launched
+            .active_room_code
+            .expect("auto-generated room code");
+        assert_eq!(gen_code.len(), 6);
+        assert!(gen_code
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
 
         // Host with javascript: URL rejected (400 Bad Request)
         let resp = app
